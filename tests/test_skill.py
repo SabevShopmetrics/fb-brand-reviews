@@ -836,6 +836,25 @@ def test_agent_reopening_one_page_again_and_again_is_refused(tmp_path):
         exec("fb_open('https://www.facebook.com/DominosBulgaria')", m.__dict__)
 
 
+def test_agent_alternating_two_checks_that_stop_changing_is_refused(tmp_path):
+    """KFC: the agent scrolled and counted by hand, alternating two fb_js calls, 70 times with the count stuck at
+    174. Each answer repeating on the same page is caught; a new page (fb_open) starts over."""
+    import pytest as _pt
+    m, _ = load_helpers(tmp_path)
+    m._run = lambda expr: {} if "scroll" in expr else 174
+    m.fb_stopped = lambda: "test"   # fb_open returns early: no browser needed
+    agent = {"fb_js": m.fb_js, "fb_open": m.fb_open}
+    loop = 'fb_js("__fbx.scroll({steps:10})"); fb_js("__fbx.accumulate({}).order.length")'
+    for _ in range(m.JS_REPEAT_LIMIT):
+        exec(loop, agent)
+    with _pt.raises(RuntimeError, match="fb_extract_brand"):
+        exec(loop, agent)
+    exec("fb_open('https://www.facebook.com/KFC.Bulgaria/reviews')", agent)
+    exec(loop, agent)   # a new page: allowed again
+    for _ in range(20):  # the helpers' own checks never count
+        exec('fb_js("__fbx.accumulate({}).order.length")', m.__dict__)
+
+
 def test_once_reviews_are_done_the_agent_cannot_keep_browsing(tmp_path):
     import pytest as _pt
     m, _ = load_helpers(tmp_path)

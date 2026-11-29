@@ -326,6 +326,7 @@ def fb_open(url):
             raise RuntimeError(
                 f"fb_open: you opened {_short(url)} {_OPEN_RECENT.count(key) - 1} times already; reading it again "
                 f"will not change anything. Do what fb_progress()['next'] says: {fb_progress()['next']}")
+    _JS_SEEN.clear()   # a new page: the same check may now give a new answer
     if fb_stopped():
         return {"ok": False, "state": "stopped", "reason": fb_stopped()}
     pace = _read("pace.json", {})
@@ -371,6 +372,7 @@ def fb_open(url):
 
 _JS_REPEAT = {"expr": None, "n": 0}
 JS_REPEAT_LIMIT = 6
+_JS_SEEN = {}   # (expression, answer) -> times, on the current page (fb_open clears it)
 
 
 def fb_js(expression):
@@ -378,6 +380,9 @@ def fb_js(expression):
     fb_js("__fbx.extract({})"), fb_js("__fbx.pageState()"), fb_js("__fbx.posts().length").
     The same expression run again and again (polling a page that does not change) is refused after a few times:
     the agent once spent 60 steps on one check (Fornetti)."""
+    agent = sys._getframe(1).f_globals is not globals()   # the agent's own check, not a helper's
+    if not agent:
+        return _run(expression)
     _done_guard("fb_js")
     if expression == _JS_REPEAT["expr"]:
         _JS_REPEAT["n"] += 1
@@ -389,7 +394,18 @@ def fb_js(expression):
             "polling. For a location's reviews call fb_extract_reviews(url, name=...) once and save what it returns "
             "(a short list Facebook ends itself is saved as partial); then go on to the next item of "
             "fb_progress()['todo'] — never wait on one page.")
-    return _run(expression)
+    out = _run(expression)
+    if agent:
+        key = (expression, str(out)[:4000])
+        _JS_SEEN[key] = _JS_SEEN.get(key, 0) + 1
+        if _JS_SEEN[key] > JS_REPEAT_LIMIT:
+            # KFC: scroll + count alternated 70 times, the count stuck at 174 — "in a row" never fired
+            raise RuntimeError(
+                f"fb_js: this check gave the same answer {_JS_SEEN[key] - 1} times on this page; scrolling or polling "
+                "by hand will not get more. Never collect reviews or posts with your own fb_js loops: use the "
+                "helpers (fb_extract_brand(url) for a brand Page, fb_extract_reviews(url, name=...) for a location). "
+                f"Do what fb_progress()['next'] says: {_next_step_now()}")
+    return out
 
 
 # ------------------------------------------------------------------ discovery

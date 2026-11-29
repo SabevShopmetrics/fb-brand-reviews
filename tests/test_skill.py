@@ -776,6 +776,23 @@ def test_locations_from_another_country_are_refused(tmp_path):
     assert [l["url"].rsplit("/", 1)[-1] for l in m.fb_locations()] == ["dominos.mladost", "dominos.lozenets"]
 
 
+def test_brand_pages_of_another_country_are_refused(tmp_path):
+    """'dm България' must not pull in dm Deutschland's Page (a German feed in a Bulgarian report)."""
+    m, _ = load_helpers(tmp_path)
+    m._CFG["country"] = "Bulgaria"
+    r = m.fb_add_brand_pages([
+        {"name": "dm drogerie markt Bulgaria", "url": "https://www.facebook.com/dmBulgaria", "scope": "Bulgaria"},
+        {"name": "dm-drogerie markt Deutschland (global)", "url": "https://www.facebook.com/dm.Deutschland",
+         "scope": "global"},
+        {"name": "dm Romania", "url": "https://www.facebook.com/dmRomania", "scope": "România"},
+        {"name": "Costa Coffee", "url": "https://www.facebook.com/costacoffee", "scope": "global"},
+    ])
+    assert r["added"] == 2 and len(r["refused"]) == 2
+    assert [b["url"].rsplit("/", 1)[-1] for b in m.fb_brand_pages()] == ["dmBulgaria", "costacoffee"]
+    m._CFG["country"] = "all"
+    assert m.fb_add_brand_pages([{"name": "dm Deutschland", "url": "https://www.facebook.com/dm.Deutschland"}])["added"] == 1
+
+
 def test_preflight_tries_another_sample_when_one_page_shows_few_reviews(tmp_path):
     m, _ = load_helpers(tmp_path)
     m.fb_add_locations([{"name": "A", "url": "https://www.facebook.com/pageA"},

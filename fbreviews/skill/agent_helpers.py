@@ -129,6 +129,27 @@ def _norm_country(c):
     return _COUNTRY_BG.get(low) or _COUNTRY_EN.get(low) or (str(c).strip() if c else None)
 
 
+_NAME_COUNTRY = {**{k: v for k, v in _COUNTRY_BG.items() if " " not in k},
+                 **{v.lower(): v for v in _COUNTRY_BG.values() if " " not in v},
+                 "deutschland": "Germany", "românia": "Romania", "србија": "Serbia", "türkiye": "Turkey",
+                 "magyarország": "Hungary", "ελλάδα": "Greece", "hellas": "Greece", "polska": "Poland",
+                 "österreich": "Austria", "italia": "Italy", "españa": "Spain", "česko": "Czech Republic",
+                 "hrvatska": "Croatia", "slovensko": "Slovakia", "slovenija": "Slovenia", "uk": "United Kingdom",
+                 "usa": "United States", "nederland": "Netherlands", "schweiz": "Switzerland"}
+
+
+def _brand_page_country(it):
+    """The country an official Page is for: its scope when that names a country, else a country word in its name
+    ('dm-drogerie markt Deutschland' → Germany). None = global / cannot tell."""
+    scope = str((it or {}).get("scope") or "").strip()
+    if scope and scope.lower() not in ("global", "country", "world", "international"):
+        return _norm_country(scope)
+    for w in reversed(re.findall(r"[\wÀ-ÿА-яΑ-ω]+", str((it or {}).get("name") or "").lower())):
+        if w in _NAME_COUNTRY:
+            return _NAME_COUNTRY[w]
+    return None
+
+
 def _loc_country(loc):
     """The country a location dict states: its country field, its address, or an address in its name
     ('Domino's Pizza (538 S. National Ave, Springfield, MO)')."""
@@ -1336,10 +1357,16 @@ def fb_add_brand_pages(items):
     separate section of the report and are never counted as locations."""
     pages = _read("brand_pages.json", [])
     known = {b["url"] for b in pages}
-    added = 0
+    target = _norm_country(_CFG.get("country")) if str(_CFG.get("country") or "all").lower() not in (
+        "all", "world", "всички") else None
+    added, refused = 0, []
     for it in items or []:
         url = fb_page_url((it or {}).get("url", ""))
         if not url or url in known:
+            continue
+        c = _brand_page_country(it)
+        if target and c and c.lower() != target.lower():  # 'dm България' → not dm Deutschland
+            refused.append(f"{it.get('name') or _short(url)} ({c})")
             continue
         pages.append({"name": it.get("name"), "url": url, "scope": it.get("scope")})
         _say(f"Официална страница на бранда: {it.get('name') or _short(url)}")
@@ -1351,7 +1378,12 @@ def fb_add_brand_pages(items):
     kept = [l for l in locs if l.get("url") not in known]
     if len(kept) != len(locs):
         _write("locations.json", kept)
-    return {"added": added, "total": len(pages)}
+    out = {"added": added, "total": len(pages)}
+    if refused:
+        _say(f"Пропускам страници на бранда извън {target}: " + ", ".join(refused)[:300])
+        out["refused"] = refused
+        out["note"] = f"this run is for {target} only; Pages of other countries are not part of it"
+    return out
 
 
 def fb_brand_pages():

@@ -22,12 +22,20 @@ a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
 .top{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--page) 90%,transparent);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid var(--border)}
 .topin{display:flex;align-items:center;gap:12px;min-height:48px}
 .logo{font-weight:650;white-space:nowrap;display:flex;gap:8px;align-items:center}.logo i{width:20px;height:20px;border-radius:6px;background:var(--accent);display:inline-block}
-.tabs{display:flex;gap:2px;overflow-x:auto;scrollbar-width:none;flex:1;padding:6px 0}.tabs::-webkit-scrollbar{display:none}
+.tabs{display:flex;gap:2px;overflow-x:auto;scrollbar-width:none;flex:1;min-width:0;padding:6px 0;scroll-behavior:smooth}.tabs::-webkit-scrollbar{display:none}
+.tabs.fl{-webkit-mask-image:linear-gradient(90deg,transparent,#000 28px);mask-image:linear-gradient(90deg,transparent,#000 28px)}
+.tabs.fr{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent)}
+.tabs.fl.fr{-webkit-mask-image:linear-gradient(90deg,transparent,#000 28px,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(90deg,transparent,#000 28px,#000 calc(100% - 28px),transparent)}
+.arr{border:1px solid var(--border);background:var(--surface);color:var(--ink2);border-radius:8px;width:28px;height:28px;padding:0;font:inherit;font-size:16px;line-height:1;cursor:pointer;flex:none}
+.arr:hover{color:var(--ink)}.arr:disabled{opacity:.35;cursor:default}.arr[hidden]{display:none}
+#allTab{flex:none}#allTab[hidden]{display:none}
+#brandPick{flex:none;max-width:190px}#brandPick[hidden]{display:none}
+@media (max-width:640px){.logo b{display:none}.topin{gap:6px}.topin:has(#brandPick:not([hidden])) :is(.tabs,.arr){display:none}#brandPick{flex:1;max-width:none;min-width:0}}
 .tab{border:0;background:transparent;color:var(--ink2);border-radius:8px;padding:5px 10px;font:inherit;font-size:13px;cursor:pointer;white-space:nowrap}
 .tab:hover{background:var(--wash)}.tab.on{background:var(--ink);color:var(--page)}.tab small{opacity:.6;margin-left:4px}
 .bar2{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 0}
 .crumb{display:flex;gap:6px;align-items:center;font-size:13px;color:var(--muted);flex-wrap:wrap}.crumb b{color:var(--ink);font-weight:650;font-size:15px}
-.ctl{display:flex;gap:6px;margin-left:auto;flex-wrap:wrap}
+.ctl{display:flex;gap:6px;margin-left:auto;flex-wrap:wrap;min-width:0;max-width:100%}.ctl select{min-width:0;flex:0 1 auto;text-overflow:ellipsis}
 select,input[type=search]{background:var(--surface);color:var(--ink);border:1px solid var(--border);border-radius:8px;padding:5px 9px;font:inherit;font-size:13px;max-width:100%}
 .sec{display:flex;gap:2px;overflow-x:auto;scrollbar-width:none;padding:0 0 6px}.sec::-webkit-scrollbar{display:none}
 .sec button{border:0;background:transparent;color:var(--muted);font:inherit;font-size:13px;padding:5px 10px;border-radius:7px;cursor:pointer;white-space:nowrap}
@@ -86,7 +94,9 @@ button.b{background:var(--ink);color:var(--page);border:0;border-radius:8px;padd
 <body>
 <div id="tip" role="tooltip"></div>
 <header class="top">
-  <div class="wrap topin"><div class="logo"><i></i>Facebook бранд</div><nav class="tabs" id="tabs"></nav></div>
+  <div class="wrap topin"><div class="logo"><i></i><b>Facebook бранд</b></div><button class="tab" id="allTab" data-k="" hidden></button>
+    <button class="arr" id="tabL" aria-label="назад" hidden>‹</button><nav class="tabs" id="tabs"></nav><button class="arr" id="tabR" aria-label="напред" hidden>›</button>
+    <select id="brandPick" aria-label="избери бранд" hidden></select></div>
   <div class="wrap" id="bar">
     <div class="bar2">
       <div class="crumb" id="crumb"></div>
@@ -642,13 +652,35 @@ function overviewAll() {
 function go(key) { location.hash = key ? encodeURIComponent(key) : 'all'; }
 function show() {
   const h = decodeURIComponent(location.hash.slice(1)), set = SETS.find(s => s.key === h) || (INDEX ? null : SETS[0]);
-  $('tabs').innerHTML = (!INDEX && SETS.length < 2) ? '' : (INDEX ? `<button class="tab${set ? '' : ' on'}" data-k="">Всички<small>${SETS.length}</small></button>` : '') +
+  const all = $('allTab'), tabs = $('tabs'), pick = $('brandPick');
+  all.hidden = !INDEX; all.className = 'tab' + (set ? '' : ' on'); all.innerHTML = `Всички<small>${SETS.length}</small>`;
+  tabs.innerHTML = (!INDEX && SETS.length < 2) ? '' :
     SETS.map(s => `<button class="tab${set && s.key === set.key ? ' on' : ''}" data-k="${esc(s.key)}">${esc(s.data.brand)}</button>`).join('');
   document.querySelectorAll('.tab').forEach(b => b.onclick = () => go(b.dataset.k));
+  pick.hidden = SETS.length < 7;   // many brands: a list to jump to any of them
+  pick.innerHTML = `<option value="">${set ? esc(set.data.brand) : 'Избери бранд…'}</option>` +
+    [...SETS].sort((a, b) => a.data.brand.localeCompare(b.data.brand, 'bg')).map(s => `<option value="${esc(s.key)}">${esc(s.data.brand)}</option>`).join('');
+  pick.onchange = () => { if (pick.value) go(pick.value); };
+  const on = tabs.querySelector('.tab.on');
+  if (on) tabs.scrollLeft = on.offsetLeft - tabs.offsetLeft - (tabs.clientWidth - on.offsetWidth) / 2;
+  else tabs.scrollLeft = 0;
+  tabEdges();
   $('overview').hidden = !!set; $('brandview').hidden = !set; $('bar').hidden = !set;
   if (set) mount(set); else overviewAll();
   window.scrollTo(0, 0);
 }
+function tabEdges() {   // arrows and faded edges only where more brands are hidden
+  const t = $('tabs'), l = t.scrollLeft > 2, r = t.scrollLeft + t.clientWidth < t.scrollWidth - 2;
+  t.classList.toggle('fl', l); t.classList.toggle('fr', r);
+  $('tabL').hidden = !l && !r; $('tabR').hidden = !l && !r; $('tabL').disabled = !l; $('tabR').disabled = !r;
+}
+$('tabs').addEventListener('scroll', tabEdges, {passive: true});
+window.addEventListener('resize', tabEdges);
+$('tabs').addEventListener('wheel', e => {   // a mouse wheel scrolls the brand strip sideways
+  if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { $('tabs').scrollLeft += e.deltaY; e.preventDefault(); }
+}, {passive: false});
+$('tabL').onclick = () => $('tabs').scrollBy({left: -$('tabs').clientWidth * 0.8});
+$('tabR').onclick = () => $('tabs').scrollBy({left: $('tabs').clientWidth * 0.8});
 window.addEventListener('hashchange', show);
 show();
 </script>

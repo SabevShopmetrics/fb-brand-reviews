@@ -195,3 +195,13 @@ def test_a_model_server_that_never_answers_does_not_hang_the_report():
     finally:
         classify.LLM_TIMEOUT = old
         srv.close()
+
+
+def test_dashboard_menu_reaches_every_brand_when_there_are_many():
+    """28 brands overflowed one hidden-scrollbar strip: 'Всички' got cut off and the rest could not be reached.
+    'Всички' stays pinned, the strip has arrows, and a list jumps to any brand (the only menu on a phone)."""
+    from pathlib import Path
+    t = (Path(__file__).resolve().parents[1] / "fbreviews" / "report_template.html").read_text(encoding="utf-8")
+    for needle in ('id="allTab"', 'id="tabL"', 'id="tabR"', 'id="brandPick"', "function tabEdges",
+                   ":is(.tabs,.arr){display:none}"):
+        assert needle in t, needle

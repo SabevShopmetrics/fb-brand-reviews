@@ -385,6 +385,8 @@ def fb_open(url):
 
 _JS_REPEAT = {"expr": None, "n": 0}
 JS_REPEAT_LIMIT = 6
+_JS_IDLE = {"sig": None, "n": 0}
+JS_IDLE_LIMIT = 30   # own page checks, all different, with nothing saved in between (Five Guys UK: 100+ in a row)
 _JS_SEEN = {}   # (expression, answer) -> times, on the current page (fb_open clears it)
 
 
@@ -413,6 +415,17 @@ def _agent_js(expression, run):
     """The repeat guards for the agent's own page checks (fb_js, and the browser's raw js the agent may call)."""
     _held_guard("fb_js")
     _done_guard("fb_js")
+    sig = _work_sig()
+    if sig == _JS_IDLE["sig"]:
+        _JS_IDLE["n"] += 1
+    else:
+        _JS_IDLE.update(sig=sig, n=1)
+    if _JS_IDLE["n"] > JS_IDLE_LIMIT:
+        _refuse(
+            f"fb_js: {_JS_IDLE['n'] - 1} page checks of your own in a row and nothing was saved or loaded in between. "
+            "Poking the page by hand does not collect anything. Use the helpers — fb_extract_reviews(url, name=...) "
+            "for a location (it saves what it gets, a short list as partial), fb_extract_brand(url) for a brand Page, "
+            f"fb_extract_posts / fb_extract_comments for content. Do what fb_progress()['next'] says: {_next_step_now()}")
     if expression == _JS_REPEAT["expr"]:
         _JS_REPEAT["n"] += 1
     else:

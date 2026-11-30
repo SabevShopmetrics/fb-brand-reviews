@@ -1115,3 +1115,27 @@ def test_a_brand_page_saved_as_suspect_still_gets_its_posts_and_the_run_can_fini
     m._write("brand/newpage.json", {"location": {"name": "New", "url": "https://www.facebook.com/newpage"}, "status": "summary_only"})
     m._write("posts/newpage.json", {"url": "https://www.facebook.com/newpage", "posts": []})
     assert content_todo(ws)["posts_todo"] == 0 and m._posts_todo() == []
+
+
+def test_many_different_page_checks_with_nothing_saved_are_stopped(tmp_path):
+    """Five Guys UK: after a cell timeout the agent ran 100+ hand-written fb_js checks on one page, each a bit
+    different (so the repeat guards never fired), and saved nothing for over 5 minutes."""
+    m, _ = load_helpers(tmp_path)
+    m._done_guard = lambda name: None
+    m._run = lambda e: "ok"
+    m._next_step_now = lambda: "extract the next location in todo with fb_extract_reviews(url, name=...)"
+    cell = compile("def poke(i):\n    return fb_js(f'document.title + {i}')\n", "<cell 3>", "exec")
+    ns = {"fb_js": m.fb_js}
+    exec(cell, ns)
+    ran = 0
+    for i in range(m.JS_IDLE_LIMIT):
+        ns["poke"](i)
+        ran += 1
+    try:
+        ns["poke"](999)
+        raise AssertionError("not refused")
+    except RuntimeError as e:
+        assert "nothing was saved" in str(e) and "fb_extract_reviews" in str(e)
+    # real work in between (a location saved) starts the count again
+    m._write("results/x.json", {"location": {"url": "https://www.facebook.com/x"}, "status": "ok"})
+    assert ns["poke"](1000) == "ok"

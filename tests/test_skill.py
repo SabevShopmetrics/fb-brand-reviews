@@ -1084,3 +1084,27 @@ def test_a_small_catalogue_page_is_dropped_once_the_stores_show_the_brands_own_p
     # no Page proven by the stores: nothing is dropped
     (ws / "brand_pages.json").write_text("[]")
     assert drop_minor_brand_pages([catalogue, own], ws, progress=lambda *_: None) == [catalogue, own]
+
+
+def test_a_brand_page_saved_as_suspect_still_gets_its_posts_and_the_run_can_finish(tmp_path):
+    """Аладин Фуудс: the brand Page found from the store feeds was saved with status "suspect" (7 of 2241 reviews
+    loaded). The agent's posts_todo skipped that status while the pipeline counted the Page as still to collect, so
+    every content round was "posts for 1 page" with nothing to do and the run never finished."""
+    from fbreviews.pipeline import content_todo
+    m, _ = load_helpers(tmp_path)
+    ws = m._WS
+    m.fb_add_brand_pages([{"name": "Aladin Foods", "url": "https://www.facebook.com/aladinfoods", "scope": "Bulgaria"},
+                          {"name": "Gone", "url": "https://www.facebook.com/gonepage", "scope": "Bulgaria"},
+                          {"name": "New", "url": "https://www.facebook.com/newpage", "scope": "Bulgaria"}])
+    m._write("brand/aladinfoods.json", {"location": {"name": "Aladin Foods", "url": "https://www.facebook.com/aladinfoods"},
+                                        "status": "suspect"})
+    m._write("brand/gonepage.json", {"location": {"name": "Gone", "url": "https://www.facebook.com/gonepage"},
+                                     "status": "not_found"})
+    assert [p["url"] for p in m._posts_todo()] == ["https://www.facebook.com/aladinfoods"]
+    assert [b["url"] for b in m.fb_progress()["brand_todo"]] == ["https://www.facebook.com/newpage"]
+    # pipeline and agent agree: the suspect Page's posts + the unsaved brand Page; the page that is gone is not work
+    assert content_todo(ws)["posts_todo"] == 2
+    m._write("posts/aladinfoods.json", {"url": "https://www.facebook.com/aladinfoods", "posts": []})
+    m._write("brand/newpage.json", {"location": {"name": "New", "url": "https://www.facebook.com/newpage"}, "status": "summary_only"})
+    m._write("posts/newpage.json", {"url": "https://www.facebook.com/newpage", "posts": []})
+    assert content_todo(ws)["posts_todo"] == 0 and m._posts_todo() == []

@@ -283,7 +283,8 @@ def reviews_finished(ws: Path) -> bool:
     return not todo and bool(locs or read("search_state.json", {}).get("closed"))
 
 
-CONTENT_STATUSES = ("ok", "partial", "no_reviews", "reviews_disabled", "summary_only")
+# "suspect" is only ever saved for a brand Page (its reviews looked misread); its posts are still collected
+CONTENT_STATUSES = ("ok", "partial", "no_reviews", "reviews_disabled", "summary_only", "suspect")
 
 
 def content_todo(ws: Path) -> dict:
@@ -305,7 +306,9 @@ def content_todo(ws: Path) -> dict:
         brands = json.loads((ws / "brand_pages.json").read_text())
     except (OSError, ValueError):
         brands = []
-    pages |= {fburl_slug(b["url"]) for b in brands if isinstance(b, dict) and b.get("url")}
+    saved = {f.stem for f in (ws / "brand").glob("*.json")} if (ws / "brand").exists() else set()
+    # only a brand Page not saved yet: a saved one counts through its status above, as the agent's posts_todo does
+    pages |= {s for b in brands if isinstance(b, dict) and b.get("url") and (s := fburl_slug(b["url"])) not in saved}
     have = {f.stem for f in (ws / "posts").glob("*.json")} if (ws / "posts").exists() else set()
     unread, read = set(), set()  # by post: a post shown on several Pages is read once
     for f in (ws / "posts").glob("*.json") if (ws / "posts").exists() else []:

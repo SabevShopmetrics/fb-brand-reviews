@@ -1558,7 +1558,8 @@ def _same_brand_page(page):
 
 
 # ------------------------------------------------------------------ Phase 3 / 4: the Pages' posts and their comments
-CONTENT_STATUSES = ("ok", "partial", "no_reviews", "reviews_disabled", "summary_only")
+# "suspect" is only ever saved for a brand Page (its reviews looked misread); its posts are still collected
+CONTENT_STATUSES = ("ok", "partial", "no_reviews", "reviews_disabled", "summary_only", "suspect")
 
 
 def _saved_pages():

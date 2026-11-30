@@ -138,9 +138,12 @@ def task_text(brand: str, aw: Path, max_locations: int, hint: str | None, round_
     return "\n".join(lines)
 
 
-def task_text_content(brand: str, aw: Path, round_no: int) -> str:
-    """Phase 3 / 4 round: the reviews are done; now the posts of every saved Page and the comments under them."""
+def task_text_content(brand: str, aw: Path, round_no: int, todo_pages: list[dict] | None = None) -> str:
+    """Phase 3 / 4 round: the reviews are done; now the posts of every saved Page and the comments under them.
+    todo_pages: the Pages the pipeline counts as still without posts, named so the agent does not go by its own
+    older notes (Аладин Фуудс: three rounds read content_round*_summary.json, which said done, and stopped)."""
     skill = aw / "domain-skills" / "facebook" / "content.md"
+    left = [f"   - {p.get('name')}: {p.get('url')}" for p in (todo_pages or [])[:20]]
     return "\n".join([
         f'Brand: "{brand}". The reviews of every Page are already saved. Now collect the CONTENT of the same Pages: '
         "their posts, then the comments under the posts. Do not search, do not add locations, do not redo reviews.",
@@ -152,6 +155,9 @@ def task_text_content(brand: str, aw: Path, round_no: int) -> str:
         "2) r = fb_extract_comments(); print(r)   # repeat this cell while r['done'] is False and r has no 'stopped'",
         "Then finish with the summary (complete = brand_todo and posts_todo are empty and comments_todo is 0).",
         *( [f"This is content round {round_no}: continue where the last one stopped."] if round_no > 1 else []),
+        *( ["NOT DONE YET — these Pages have no posts saved (checked just now; summary/notes files you find in the "
+            "workspace from earlier rounds are out of date, do not go by them). Run cell 0 / 1 for them first:",
+            *left] if left else []),
     ])
 
 
@@ -188,7 +194,8 @@ async def run_agent(brand: str, *, s: Settings, llm: Any, browser: Any, workspac
         kwargs["use_vision"] = False
     lite = bool(config.get("lite"))
     if phase == "content":
-        task = task_text_content(brand, aw, round_no)
+        from .pipeline import content_todo_pages
+        task = task_text_content(brand, aw, round_no, content_todo_pages(Path(workspace)))
     else:
         task = (task_text_lite if lite else task_text)(brand, aw, max_locations, hint, round_no, locations_given)
     if phase == "content":

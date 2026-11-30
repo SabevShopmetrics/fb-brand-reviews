@@ -35,6 +35,10 @@ def test_content_task_names_the_brand_pages_found_from_store_posts(tmp_path):
     t = task_text_content("Billa", aw, 1)
     assert "fb_progress()['brand_todo']" in t and "fb_extract_brand(" in t
     assert t.index("brand_todo") < t.index("posts_todo")
+    # the Pages still to collect are named, so older notes in the workspace cannot talk the agent out of it
+    t = task_text_content("Аладин", aw, 2, [{"name": "Aladin Foods", "url": "https://www.facebook.com/aladinfoods"}])
+    assert "Aladin Foods: https://www.facebook.com/aladinfoods" in t and "out of date" in t
+    assert "NOT DONE YET" not in task_text_content("Аладин", aw, 2, [])
 
 
 def test_helpers_files(tmp_path):
@@ -1104,6 +1108,9 @@ def test_a_brand_page_saved_as_suspect_still_gets_its_posts_and_the_run_can_fini
     assert [b["url"] for b in m.fb_progress()["brand_todo"]] == ["https://www.facebook.com/newpage"]
     # pipeline and agent agree: the suspect Page's posts + the unsaved brand Page; the page that is gone is not work
     assert content_todo(ws)["posts_todo"] == 2
+    from fbreviews.pipeline import content_todo_pages
+    assert sorted(p["url"] for p in content_todo_pages(ws)) == ["https://www.facebook.com/aladinfoods",
+                                                                  "https://www.facebook.com/newpage"]
     m._write("posts/aladinfoods.json", {"url": "https://www.facebook.com/aladinfoods", "posts": []})
     m._write("brand/newpage.json", {"location": {"name": "New", "url": "https://www.facebook.com/newpage"}, "status": "summary_only"})
     m._write("posts/newpage.json", {"url": "https://www.facebook.com/newpage", "posts": []})

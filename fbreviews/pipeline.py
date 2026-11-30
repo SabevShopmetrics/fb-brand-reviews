@@ -287,9 +287,10 @@ def reviews_finished(ws: Path) -> bool:
 CONTENT_STATUSES = ("ok", "partial", "no_reviews", "reviews_disabled", "summary_only", "suspect")
 
 
-def content_todo(ws: Path) -> dict:
-    """Phase 3 / 4 work left: saved Pages without a posts file, posts with comments not read yet."""
-    pages = set()
+def _content_pages(ws: Path) -> dict:
+    """{slug: {name, url}} of every Page whose posts belong to the run: saved Pages with a content status, and brand
+    Pages not saved yet (found from the store Pages' posts during the content phase)."""
+    pages: dict = {}
     for folder in ("brand", "results"):
         for f in (ws / folder).glob("*.json") if (ws / folder).exists() else []:
             if f.stem.startswith("_"):
@@ -299,16 +300,31 @@ def content_todo(ws: Path) -> dict:
             except (OSError, ValueError):
                 continue
             if isinstance(d, dict) and d.get("status") in CONTENT_STATUSES:
-                url = normalize_page_url((d.get("location") or {}).get("url", "")) or ""
+                loc = d.get("location") or {}
+                url = normalize_page_url(loc.get("url", "")) or ""
                 if url:
-                    pages.add(fburl_slug(url))
-    try:  # a brand Page added during the content phase (found from the store Pages' posts) is still to collect
+                    pages.setdefault(fburl_slug(url), {"name": loc.get("name") or url, "url": url})
+    try:
         brands = json.loads((ws / "brand_pages.json").read_text())
     except (OSError, ValueError):
         brands = []
     saved = {f.stem for f in (ws / "brand").glob("*.json")} if (ws / "brand").exists() else set()
     # only a brand Page not saved yet: a saved one counts through its status above, as the agent's posts_todo does
-    pages |= {s for b in brands if isinstance(b, dict) and b.get("url") and (s := fburl_slug(b["url"])) not in saved}
+    for b in brands:
+        if isinstance(b, dict) and b.get("url") and (sl := fburl_slug(b["url"])) not in saved:
+            pages.setdefault(sl, {"name": b.get("name") or b["url"], "url": b["url"]})
+    return pages
+
+
+def content_todo_pages(ws: Path) -> list[dict]:
+    """[{name, url}] of the Pages still without a posts file."""
+    have = {f.stem for f in (ws / "posts").glob("*.json")} if (ws / "posts").exists() else set()
+    return [v for k, v in _content_pages(ws).items() if k not in have]
+
+
+def content_todo(ws: Path) -> dict:
+    """Phase 3 / 4 work left: saved Pages without a posts file, posts with comments not read yet."""
+    pages = set(_content_pages(ws))
     have = {f.stem for f in (ws / "posts").glob("*.json")} if (ws / "posts").exists() else set()
     unread, read = set(), set()  # by post: a post shown on several Pages is read once
     for f in (ws / "posts").glob("*.json") if (ws / "posts").exists() else []:

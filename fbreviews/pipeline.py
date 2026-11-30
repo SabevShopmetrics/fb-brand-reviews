@@ -457,7 +457,9 @@ def drop_reposts(brand_results: list[LocationResult], results: list[LocationResu
 
 async def finalize(run_dir: Path, brand: str, s: Settings, use_llm: bool = True, interim: bool = False) -> BrandReport:
     _mark_final(run_dir, False)  # until this report is written, the run is not finished (a hang here must be resumed)
-    brand_results = drop_minor_brand_pages(load_results(run_dir, "brand"), run_dir / "workspace")
+    loaded = load_results(run_dir, "brand")
+    brand_results = drop_minor_brand_pages(loaded, run_dir / "workspace")
+    left_out = {normalize_page_url(r.location.url) or r.location.url for r in loaded if r not in brand_results}
     results = dedupe_pages(brand_results, load_results(run_dir))
     both = drop_reposts(brand_results, results)
     brand_results, results = both[:len(brand_results)], both[len(brand_results):]
@@ -479,7 +481,8 @@ async def finalize(run_dir: Path, brand: str, s: Settings, use_llm: bool = True,
     brand_urls = [r.location.url for r in brand_results]
     report = BrandReport(brand=brand, model=s.llm_model, locations=results, brand_sections=brand_results,
                          classification_method=method, insights=insights,
-                         brand_pages=sorted(set(meta.get("brand_pages", [])) | set(brand_urls)))
+                         brand_pages=sorted({u for u in meta.get("brand_pages", [])
+                                             if (normalize_page_url(u) or u) not in left_out} | set(brand_urls)))
     report.summary = summarize(report)
     write_json(report, run_dir / "report.json")
     if insights and llm:

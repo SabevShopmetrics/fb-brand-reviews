@@ -205,3 +205,22 @@ def test_dashboard_menu_reaches_every_brand_when_there_are_many():
     for needle in ('id="allTab"', 'id="ddBtn"', 'id="ddQ"', 'id="ddList"', 'id="ovQ"', 'id="ovSort"', "const fold"):
         assert needle in t, needle
     assert 'id="tabs"' not in t and ".ddi.act" not in t   # .act is the numbered action list's class
+
+
+def test_every_dashboard_card_and_number_explains_itself_on_hover():
+    """Each chart/list card has an explanation (HELP_CARD), each tile label too (HELP_TILE) — so anyone reading the
+    report can hover a card or a number and see what it shows."""
+    import re
+    from pathlib import Path
+    t = (Path(__file__).resolve().parents[1] / "fbreviews" / "report_template.html").read_text(encoding="utf-8")
+    help_card = t[t.index("const HELP_CARD"):t.index("const HELP_TH")]
+    body = t[t.index('<main class="wrap" id="brandview">'):t.index('<section data-s="data"')]
+    for cid in re.findall(r'<div (?:class="[^"]*" )?id="(ch\w+|ov\w+|heat|cStats|cByLoc|cQuotes|unList|qList|mostCom|postTop|adList)"', body):
+        if cid in ("chRepType", "chComTone"):   # the second chart of a card whose explanation covers both
+            continue
+        assert f"{cid}:" in help_card, cid
+    help_tile = t[t.index("const HELP_TILE"):t.index("const HELP_OV")]
+    for label in re.findall(r"\[\s*'([^']+)',", t[t.index("$('tiles').innerHTML"):t.index("$('adList')")]):
+        if label in ("n",) or len(label) < 4:
+            continue
+        assert f"'{label}'" in help_tile, label

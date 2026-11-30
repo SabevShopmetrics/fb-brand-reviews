@@ -65,6 +65,8 @@ details.f p{margin:6px 0 0 80px;color:var(--ink2);font-size:13px}
 .tag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:999px;background:var(--wash);color:var(--ink2);margin:0 4px 2px 0}.tag.neg{color:var(--crit)}
 svg{display:block;overflow:visible}svg text{fill:var(--muted);font-size:11px;font-family:inherit}svg .vl{fill:var(--ink2)}svg .nm{fill:var(--ink)}
 .legend{display:flex;flex-wrap:wrap;gap:12px;font-size:12px;color:var(--ink2);margin-top:8px}.legend span{display:inline-flex;align-items:center;gap:6px}.legend i{width:10px;height:10px;border-radius:3px;display:inline-block}
+.card.hlp>h3:first-child::after,h3.hlp::after,h2.hlp::after{content:"ⓘ";color:var(--muted);font-weight:400;font-size:12px;margin-left:6px}
+.tile[data-tip],th[data-tip],.row [data-tip],.tag[data-tip]{cursor:help}
 #tip{position:fixed;pointer-events:none;z-index:50;background:var(--ink);color:var(--page);font-size:12px;padding:6px 9px;border-radius:8px;max-width:340px;opacity:0;white-space:pre-line}
 .empty{color:var(--muted);font-size:13px;padding:8px 0}.note{color:var(--muted);font-size:12px;margin-top:8px}
 .seg{display:flex;gap:2px;height:28px}.seg span{border-radius:4px;display:flex;align-items:center;padding-left:8px;font-size:12px;font-weight:600;min-width:2px;overflow:hidden;white-space:nowrap}
@@ -263,6 +265,111 @@ function monthsRange(keys, n) { const ks = [...new Set(keys)].filter(Boolean).so
   for (let i = 0; i < n; i++) { const k = `${y}-${String(m).padStart(2, '0')}`; if (k < ks[0]) break; out.unshift(k); m--; if (!m) { m = 12; y--; } } return out; }
 const monthsOf = items => items.filter(x => x._date).map(x => mkey(x._date));
 
+/* plain explanations on hover: what each card, number, column and tab shows (for anyone reading the report) */
+const HELP_TILE = {
+  'Негативни': 'Дял на ревютата, в които човекът НЕ препоръчва мястото (от извлечените ревюта за избрания обхват и период).',
+  'Отговорени негативни': 'От негативните ревюта — на колко е отговорила самата страница на бранда/локацията. 70% и повече е добре.',
+  'Негативни без отговор': 'Брой негативни ревюта, на които страницата не е отговорила. Това са хората, които чакат реакция — списъкът е в „Грижа“.',
+  'Последователи': 'Колко души следват страниците във Facebook (сбор за избрания обхват).',
+  'Постове / седмица': 'Средно колко поста публикува страницата на седмица; графиката е броят постове по месеци за последната година.',
+  'Въпроси без отговор': 'Коментари под постовете, които са въпрос или оплакване, без отговор от страницата.',
+  'Активни реклами': 'Колко реклами страницата пуска в момента според Meta Ad Library.',
+  'С отговор': 'Дял на всички ревюта (положителни и негативни), под които страницата е отговорила.',
+  'Шаблонни отговори': 'Дял на отговорите, които изглеждат еднакви/шаблонни или писани от AI, а не лично.',
+  'Отговор след': 'Колко дни средно минават от ревюто до отговора на страницата (приблизително, по датите във Facebook).',
+  'Постове': 'Брой извлечени постове на страниците за избрания период.',
+  'На седмица': 'Средно постове на седмица за последните 90 дни.',
+  'Ангажираност на пост': 'Средно реакции + коментари + споделяния на един пост.',
+  'На 1000 последователи': 'Ангажираност на пост, разделена на броя последователи (×1000) — така малки и големи страници се сравняват честно.',
+  'Коментари': 'Брой прочетени коментари под постовете на страницата.',
+  'Въпроси и оплаквания': 'Коментари, в които човекът пита нещо или се оплаква (разпознати по текста).',
+  'С отговор от страницата': 'От въпросите и оплакванията в коментарите — на колко е отговорила страницата. 50% и повече е добре.',
+  'Отбелязват приятел': 'Дял на коментарите, които само отбелязват друг човек — показва обхват, не мнение.',
+  'Криейтиви': 'Брой различни визии/текстове в активните реклами.',
+  'Най-стара активна': 'От кога върви най-старата реклама, която още е активна.',
+};
+const HELP_OV = {
+  ring: 'Дял на извлечените ревюта, в които хората препоръчват бранда. Синьо/зелено е добре, червено е слабо.',
+  locs: 'Брой страници на отделни обекти (локации), намерени във Facebook. Основните страници на бранда не се броят тук.',
+  revs: 'Брой ревюта, които успяхме да прочетем (от локациите и основните страници).',
+  fol: 'Последователи на страниците във Facebook (сбор).',
+  topNeg: 'Темата, за която хората се оплакват най-често в ревютата.',
+  signals: 'Предупреждения, които си струва да се проверят: страници без отговори, спад в оценката, неактивни страници и др.',
+  posts: 'Брой извлечени постове от страниците на бранда.',
+};
+const HELP_SEC = {
+  overview: 'Обобщение: ключови числа, изводи, сигнали и класация на локациите.',
+  customers: 'Какво казват клиентите в ревютата: оценки по месеци, тон, теми.',
+  complaints: 'Оплакванията по теми: колко са, къде са и какво точно пишат хората.',
+  care: 'Как страниците отговарят на ревютата: колко, колко бързо и дали шаблонно.',
+  content: 'Какво публикува брандът: колко често, кои теми и формати работят.',
+  community: 'Коментарите под постовете: въпроси, оплаквания и дали получават отговор.',
+  ads: 'Активните реклами на страниците според Meta Ad Library.',
+  data: 'Колко пълни са данните и всички ревюта с филтри и сваляне (CSV/JSON).',
+};
+// card → explanation; h: only on the card's title (list cards, so it does not cover the text being read)
+const HELP_CARD = {
+  heroV: ['Процент на хората, които препоръчват — по данните на самия Facebook (или по извлечените ревюта, ако Facebook не дава процент). Отдолу: колко ревюта има и колко са прочетени, и броят ревюта по месеци.'],
+  bizHead: ['Изводи, написани от модела по числата на бранда: главното заключение и какво да се направи.', 1],
+  bizFind: ['Конкретни находки с числа: червено — проблем, зелено — силна страна. Клик → подробности.', 1],
+  ovSignals: ['Неща за проверка: страници без отговори, спад в оценката, страници, които не публикуват и др.', 1],
+  ovTrend: ['Как се променя делът на препоръчващите по месеци (средно за 3 месеца, за да не скача).'],
+  chRevM: ['Брой нови ревюта всеки месец, разделени на препоръчващи и непрепоръчващи.'],
+  chRecLine: ['Дял на препоръчващите по месеци (средно за 3 месеца).'],
+  chRec: ['Колко ревюта препоръчват и колко не.'],
+  chTone: ['Тон на текста на ревютата (положителен, неутрален, негативен), разпознат от модела.'],
+  chMix: ['Какви са ревютата: с текст, само оценка, със снимки и т.н.'],
+  heat: ['Таблица локация × тема: колкото по-червена е клетката, толкова по-голям дял от ревютата на тази локация се оплакват за тази тема. Клик → оплакванията.'],
+  chTopics: ['За кои теми хората хвалят (вдясно) и за кои се оплакват (вляво). Клик → цитати.'],
+  chTags: ['Етикетите, които Facebook сам показва в ревютата (напр. „Добра храна“).'],
+  cStats: ['Колко ревюта се оплакват за избраната тема и как се променя това по месеци.'],
+  cByLoc: ['На кои локации има най-много оплаквания за избраната тема.'],
+  cQuotes: ['Реални цитати от ревютата за избраната тема.', 1],
+  chRep: ['Дял на ревютата, под които страницата е отговорила. Отдолу: дали отговорите са писани ръчно или са шаблонни/AI.'],
+  careTable: ['Отговорите по страници: колко ревюта имат отговор и колко от негативните са отговорени.'],
+  unList: ['Негативните ревюта, на които никой не е отговорил — с тях може да се започне веднага.', 1],
+  chPostM: ['Колко поста е публикувала страницата всеки месец.'],
+  chPostT: ['Теми на постовете (промоция, продукт, събитие…): колко са и средната ангажираност на пост.'],
+  chPostF: ['Формат на постовете (снимка, видео, рийл…): колко са и средната ангажираност на пост.'],
+  postTop: ['Постовете с най-много и най-малко реакции, коментари и споделяния.', 1],
+  chComM: ['Коментари по месеци, разделени по намерение: оплакване, въпрос, похвала, отбелязване на приятел.'],
+  chInt: ['За какво пишат хората в коментарите (намерение) и с какъв тон.'],
+  qList: ['Въпроси и оплаквания в коментарите, на които страницата не е отговорила.', 1],
+  mostCom: ['Постовете с най-много коментари.', 1],
+  chAdM: ['Колко реклами са пуснати всеки месец (по дата на стартиране).'],
+  chCta: ['Какви бутони използват рекламите („Поръчай“, „Научи повече“…).'],
+  adList: ['Активните реклами: дата, брой визии и страница.', 1],
+  ovCards: ['Всеки бранд в една карта. Клик → таблото на бранда.', 1],
+  ovTable: ['Брандовете един до друг. Клик на ред → таблото на бранда.', 1],
+  rank: ['Локациите една до друга. Клик на ред → таблото на тази локация.', 1],
+  cov: ['Колко от данните на всяка страница са събрани: ревюта, постове, коментари, реклами.', 1],
+};
+const HELP_TH = {
+  'Локация': 'Името на обекта и градът/държавата му.', 'Бранд': 'Името на бранда.', 'Страница': 'Страницата във Facebook.',
+  'Обновено': 'Кога е събран последният отчет за бранда.', 'Локации': 'Брой страници на обекти.',
+  'Ревюта FB': 'Колко ревюта показва самият Facebook за страницата.', 'Извлечени': 'Колко ревюта успяхме да прочетем.',
+  'Препоръчват': 'Дял на прочетените ревюта, които препоръчват.', '% препоръка (FB)': 'Процентът препоръки, който показва Facebook.',
+  'Негативни': 'Дял на ревютата, които не препоръчват.', 'Отговорени негативни': 'Дял на негативните ревюта с отговор от страницата.',
+  'Без отговор': 'Брой негативни ревюта без отговор.', 'С отговор': 'Дял на ревютата с отговор от страницата.',
+  'Постове': 'Брой извлечени постове.', 'Статус': 'Докъде е стигнало събирането за страницата (готово, частично, публични данни…).',
+  'Ревюта: извлечени / FB': 'Прочетени ревюта спрямо броя, който показва Facebook.', 'Реклами': 'Активни реклами (Meta Ad Library).',
+  'Коментари: прочетени / с коментари': 'Прочетени коментари спрямо броя постове, които имат коментари.',
+};
+function applyHelp() {
+  for (const [id, [text, headOnly]] of Object.entries(HELP_CARD)) {
+    const el = $(id); if (!el) continue;
+    const prevH2 = n => { let h = n && n.previousElementSibling; while (h && h.tagName !== 'H2') h = h.previousElementSibling; return h; };
+    const card = el.closest('.card');
+    const target = !card ? prevH2(el) : headOnly ? (card.querySelector('h3') || prevH2(card) || card) : card;
+    if (target && !target.hasAttribute('data-tip')) { target.setAttribute('data-tip', text); target.classList.add('hlp'); }
+  }
+  document.querySelectorAll('th').forEach(th => { const t = HELP_TH[th.textContent.trim()]; if (t && !th.hasAttribute('data-tip')) th.setAttribute('data-tip', t); });
+  [['selScope', 'Обхват: целият бранд, само основните страници или една локация.'], ['selPeriod', 'Период: всички данни или само последните месеци.'],
+   ['selCountry', 'Държава: само локациите в избраната държава.']].forEach(([id, t]) => { const e = $(id); if (e) e.title = t; });
+}
+let helpQ = 0;
+new MutationObserver(() => { if (!helpQ) helpQ = requestAnimationFrame(() => { helpQ = 0; applyHelp(); }); }).observe(document.body, {childList: true, subtree: true});
+
 /* tooltip, and one click handler for "drill" targets (data-on="scope:3" / "topic:wait"), routed to the brand on screen */
 const TIP = $('tip'); let ACT = null;
 document.addEventListener('mousemove', e => { const t = e.target.closest && e.target.closest('[data-tip]');
@@ -344,7 +451,7 @@ const pctColor = v => v == null ? '--axis' : v >= 85 ? '--pos' : v >= 70 ? '--s4
 const delta = (v, base, unit = 'пп', goodUp = true) => (v == null || base == null || v === base) ? '' : `<span class="delta ${(v > base) === goodUp ? 'up' : 'dn'}" data-tip="спрямо целия бранд: ${fmt(base)}${unit === 'пп' ? '%' : ''}">${v > base ? '+' : '−'}${fmt(Math.abs(v - base))}${unit ? ' ' + unit : ''}</span>`;
 const st = (cls, txt) => `<span class="st"><span class="dot" style="background:var(${cls})"></span>${txt}</span>`;
 const item = (meta, text, link) => `<div class="it"><span class="m${/^<span class="dot"[^>]*><\/span>$/.test(meta) ? ' dot-only' : ''}">${meta}</span><span class="tx">${text}</span>${link ? `<a href="${esc(link)}" target="_blank" rel="noopener">↗</a>` : ''}</div>`;
-const tileHtml = ts => ts.map(([l, v, d, s]) => `<div class="tile"><div class="l">${l}</div><div class="v">${v}${d || ''}</div><div class="d">${s || ''}</div></div>`).join('');
+const tileHtml = ts => ts.map(([l, v, d, s]) => `<div class="tile"${HELP_TILE[l] ? ` data-tip="${esc(HELP_TILE[l])}"` : ''}><div class="l">${l}</div><div class="v">${v}${d || ''}</div><div class="d">${s || ''}</div></div>`).join('');
 
 function statsOf(D) {
   const all = [...(D.brand_sections || []), ...(D.locations || [])], revs = all.flatMap(p => p.reviews || []);
@@ -430,7 +537,7 @@ function draw() {
   const sl = slice(S.scope, S.country, S.period), M = metrics(sl), base = S.scope === 'all' ? null : metrics(slice('all', S.country, S.period));
   $('crumb').innerHTML = `<b>${esc(D.brand)}</b>${S.country ? ` <span>› ${esc(S.country)}</span>` : ''} <span>› ${esc(scopeLabel())}</span>`;
   const badge = {care: M.unanswered, community: M.qUnanswered.length};
-  $('secs').innerHTML = SECTIONS.map(([k, l]) => `<button class="${S.sec === k ? 'on' : ''}" data-on="sec:${k}">${l}${badge[k] ? `<i>${badge[k]}</i>` : ''}</button>`).join('');
+  $('secs').innerHTML = SECTIONS.map(([k, l]) => `<button class="${S.sec === k ? 'on' : ''}" data-on="sec:${k}" data-tip="${esc(HELP_SEC[k] || '')}">${l}${badge[k] ? `<i>${badge[k]}</i>` : ''}</button>`).join('');
   document.querySelectorAll('#brandview section').forEach(s => s.hidden = s.dataset.s !== S.sec);
   ({overview, customers, complaints, care, content, community, ads, data})[S.sec](sl, M, base, S.scope === 'all');
 }
@@ -650,9 +757,9 @@ function overviewAll() {
   if (cmpBy) rows.sort(cmpBy);
   $('ovMeta').textContent = `${SETS.length} бранда · ${fmt(rows.reduce((a, r) => a + r.st.locs, 0))} локации · ${fmt(rows.reduce((a, r) => a + r.st.got, 0))} ревюта`;
   $('ovCards').innerHTML = rows.map(({s, st}) => `<div class="card loc" style="cursor:pointer" data-k="${esc(s.key)}"><div style="display:flex;gap:10px;align-items:center;justify-content:space-between"><div><div class="nm" style="font-size:15px">${esc(s.data.brand)}</div><div class="sub">${when(s.data.generated_at)}</div></div>
-      <div class="ring" style="--p:${st.share ?? 0};--c:var(${pctColor(st.share)})" data-tip="препоръчват (извлечените ревюта)"><span>${st.share == null ? '—' : st.share + '%'}</span></div></div>
-      <div class="row"><div><b>${st.locs}</b><span>локации</span></div><div><b>${cmp(st.got)}</b><span>ревюта</span></div><div><b>${st.followers ? cmp(st.followers) : '—'}</b><span>последователи</span></div></div>
-      <div style="margin-top:10px">${st.topNeg ? `<span class="tag neg">▼ ${esc(TOPIC[st.topNeg] || st.topNeg)}</span>` : ''}${st.signals ? `<span class="tag">${st.signals} сигнала</span>` : ''}${st.posts ? `<span class="tag">${fmt(st.posts)} поста</span>` : ''}</div></div>`).join('') || (q ? '<div class="empty">Няма бранд с това име.</div>' : '<div class="empty">Още няма извлечени брандове.</div>');
+      <div class="ring" style="--p:${st.share ?? 0};--c:var(${pctColor(st.share)})" data-tip="${esc(HELP_OV.ring)}"><span>${st.share == null ? '—' : st.share + '%'}</span></div></div>
+      <div class="row"><div data-tip="${esc(HELP_OV.locs)}"><b>${st.locs}</b><span>локации</span></div><div data-tip="${esc(HELP_OV.revs)}"><b>${cmp(st.got)}</b><span>ревюта</span></div><div data-tip="${esc(HELP_OV.fol)}"><b>${st.followers ? cmp(st.followers) : '—'}</b><span>последователи</span></div></div>
+      <div style="margin-top:10px">${st.topNeg ? `<span class="tag neg" data-tip="${esc(HELP_OV.topNeg)}">▼ ${esc(TOPIC[st.topNeg] || st.topNeg)}</span>` : ''}${st.signals ? `<span class="tag" data-tip="${esc(HELP_OV.signals)}">${st.signals} сигнала</span>` : ''}${st.posts ? `<span class="tag" data-tip="${esc(HELP_OV.posts)}">${fmt(st.posts)} поста</span>` : ''}</div></div>`).join('') || (q ? '<div class="empty">Няма бранд с това име.</div>' : '<div class="empty">Още няма извлечени брандове.</div>');
   document.querySelectorAll('#ovCards [data-k]').forEach(c => c.onclick = () => go(c.dataset.k));
   $('ovTable').innerHTML = `<thead><tr><th>Бранд</th><th>Обновено</th><th class="n">Локации</th><th class="n">Ревюта FB</th><th class="n">Извлечени</th><th>Препоръчват</th><th class="n">С отговор</th><th class="n">Постове</th></tr></thead><tbody>${rows.map(({s, st}) => `<tr class="go" data-k="${esc(s.key)}">
     <td><b style="font-weight:600">${esc(s.data.brand)}</b></td><td class="note">${when(s.data.generated_at)}</td><td class="n">${st.locs}</td><td class="n">${fmt(st.fb)}</td><td class="n">${fmt(st.got)}</td>

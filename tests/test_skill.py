@@ -1062,3 +1062,25 @@ def test_agent_cannot_go_around_the_guards_with_the_browsers_raw_js(tmp_path):
         assert getattr(fake.js, "_fbx_raw", None) is not None and not hasattr(fake.js._fbx_raw, "_fbx_raw")
     finally:
         sys.modules.pop("browser_harness.helpers", None)
+
+
+def test_a_small_catalogue_page_is_dropped_once_the_stores_show_the_brands_own_page(tmp_path):
+    from fbreviews.models import LocationPage, LocationResult
+    from fbreviews.pipeline import drop_minor_brand_pages
+    ws = tmp_path / "workspace"
+    ws.mkdir()
+    (ws / "brand_pages.json").write_text(json.dumps([
+        {"name": "Billa Промоции И Каталози България", "url": "https://www.facebook.com/billa.bg", "scope": "Bulgaria"},
+        {"name": "BILLA Bulgaria", "url": "https://www.facebook.com/billabulgaria", "scope": "Bulgaria",
+         "found_by": "store_pages"},
+    ]))
+    mk = lambda url, f: LocationResult(location=LocationPage(name=url, url=url, country="Bulgaria", followers=f),
+                                       status="summary_only", is_brand=True)
+    catalogue, own = mk("https://www.facebook.com/billa.bg", "3\xa0хил."), mk("https://www.facebook.com/billabulgaria", "179\xa0хил.")
+    assert drop_minor_brand_pages([catalogue, own], ws, progress=lambda *_: None) == [own]
+    # a second official Page of a fair size stays
+    other = mk("https://www.facebook.com/billaclubbg", "40\xa0хил.")
+    assert drop_minor_brand_pages([other, own], ws, progress=lambda *_: None) == [other, own]
+    # no Page proven by the stores: nothing is dropped
+    (ws / "brand_pages.json").write_text("[]")
+    assert drop_minor_brand_pages([catalogue, own], ws, progress=lambda *_: None) == [catalogue, own]

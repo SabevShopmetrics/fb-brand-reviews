@@ -357,6 +357,49 @@ def adopt_mirror_parents(ws: Path, country: str | None = None, progress=print) -
     return added
 
 
+MINOR_BRAND_PAGE_RATIO = 0.05
+
+
+def _followers(text: str | None) -> int | None:
+    m = re.match(r"\s*([\d.,]+)\s*(хил\.|млн\.|[KkMm])?", str(text or "").replace("\xa0", " "))
+    if not m:
+        return None
+    try:
+        v = float(m.group(1).replace(",", "."))
+    except ValueError:
+        return None
+    return int(v * {"хил.": 1e3, "k": 1e3, "млн.": 1e6, "m": 1e6}.get((m.group(2) or "").lower(), 1))
+
+
+def drop_minor_brand_pages(brand_results: list[LocationResult], ws: Path, progress=print) -> list[LocationResult]:
+    """A brand Page the store Pages show (found_by store_pages) is the brand's own Page in that country; a Page
+    search picked before it, in the same country, with under 5% of its followers is a fan / catalogue Page
+    (BILLA: "Billa Промоции И Каталози България", 3 хил., vs BILLA Bulgaria, 179 хил.) and is left out."""
+    try:
+        brands = json.loads((ws / "brand_pages.json").read_text())
+    except (OSError, ValueError):
+        return brand_results
+    proven = {fburl_slug(b["url"]): b.get("scope") for b in brands
+              if isinstance(b, dict) and b.get("url") and b.get("found_by") == "store_pages"}
+    if not proven:
+        return brand_results
+    slug_of = lambda r: fburl_slug(normalize_page_url(r.location.url) or r.location.url)
+    top: dict = {}
+    for r in brand_results:
+        if slug_of(r) in proven and (f := _followers(r.location.followers)):
+            key = proven[slug_of(r)] or r.location.country
+            top[key] = max(top.get(key, 0), f)
+    keep = []
+    for r in brand_results:
+        f, best = _followers(r.location.followers), top.get(r.location.country) or top.get(None)
+        if slug_of(r) not in proven and f is not None and best and f < best * MINOR_BRAND_PAGE_RATIO:
+            progress(f"Страницата {r.location.name} ({r.location.followers} последователи) е малка спрямо "
+                     f"страницата, която показват магазините ({best}) — не е официалната, изключвам я")
+            continue
+        keep.append(r)
+    return keep
+
+
 def dedupe_pages(brand_results: list[LocationResult], results: list[LocationResult]) -> list[LocationResult]:
     """One Facebook Page = one set of reviews. A store without a Page of its own (the agent gave it the brand Page's
     URL, or another store's) is kept as "no_own_page" with no reviews, so nothing is counted twice; a "location"
@@ -414,7 +457,7 @@ def drop_reposts(brand_results: list[LocationResult], results: list[LocationResu
 
 async def finalize(run_dir: Path, brand: str, s: Settings, use_llm: bool = True, interim: bool = False) -> BrandReport:
     _mark_final(run_dir, False)  # until this report is written, the run is not finished (a hang here must be resumed)
-    brand_results = load_results(run_dir, "brand")
+    brand_results = drop_minor_brand_pages(load_results(run_dir, "brand"), run_dir / "workspace")
     results = dedupe_pages(brand_results, load_results(run_dir))
     both = drop_reposts(brand_results, results)
     brand_results, results = both[:len(brand_results)], both[len(brand_results):]

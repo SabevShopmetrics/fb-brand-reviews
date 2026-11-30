@@ -305,6 +305,9 @@ manager about the business. Rules:
   A field that is null means unknown, not zero.
 - Actions are for the brand's managers: what to do on Facebook and with customers. Never actions about this report,
   about collecting more data, or asking anyone (an owner, Facebook) for data.
+- Every finding must rest on a number from the data and show it as its "metric" (a count, a %, days…): for a topic,
+  quote how many reviews praise / complain about it (topics_positive / topics_negative are counts of reviews).
+  A point you cannot back with a number given is not a finding — leave it out.
 - Name pages and locations as given. Write plain Bulgarian for a manager: never field names (reply_rate,
   template_share, ads_active…) — say "отговаря на 15% от ревютата", "80% от отговорите са шаблонни". Be specific and short.
   engagement = reactions + comments + shares of a post: write "взаимодействия" ("средно 8 взаимодействия на пост"),
@@ -485,6 +488,28 @@ def content_insights(res: LocationResult) -> dict:
     }
 
 
+async def _numbers_for_findings(out: dict, payload: dict, llm: dict) -> None:
+    """Every finding shows its key number (KFC: "Храната е и силна, и слаба тема" came with none). A numberless one is
+    asked for again, alone; one that still has no number from the data is dropped."""
+    has_num = lambda f: bool(re.search(r"\d", str(f.get("metric") or "")))  # noqa: E731
+    bare = [f for f in out.get("findings") or [] if not has_num(f)]
+    if not bare:
+        return
+    fix = await _llm_json(
+        SUMMARY_SYSTEM + "\nNow return ONLY {\"findings\": [{\"title\": \"<the same title>\", \"metric\": \"...\", "
+        "\"metric_label\": \"...\", \"text\": \"<the text, with the number in it>\"}]} for the findings given: for each, "
+        "the ONE key number from the data that backs it. If the data has no such number, leave that finding out.",
+        {"data": payload, "findings": bare}, llm)
+    got = {str(x.get("title") or "").strip(): x for x in fix.get("findings") or [] if isinstance(x, dict) and has_num(x)}
+    for f in bare:
+        x = got.get(str(f.get("title") or "").strip())
+        if x:
+            f["metric"], f["metric_label"] = str(x["metric"]).strip(), (x.get("metric_label") or f.get("metric_label"))
+            if re.search(r"\d", str(x.get("text") or "")):
+                f["text"] = x["text"]
+    out["findings"] = [f for f in out["findings"] if has_num(f)]
+
+
 async def business_summary(report_data: dict, *, llm: dict | None, cache_path: Path | None) -> dict:
     """What the numbers say about the business: a headline, 4-8 findings, 2-5 next steps (model; cached by input)."""
     if not llm:
@@ -499,8 +524,8 @@ async def business_summary(report_data: dict, *, llm: dict | None, cache_path: P
                       "not_recommends": st.get("not_recommends"), "ads_active": loc["location"].get("ads_active")})
     payload = {
         "brand": report_data.get("brand"), "pages": pages,
-        "reviews_by_page": [{k: p.get(k) for k in ("name", "reviews", "positive", "neutral", "negative", "top_positive",
-                                                   "top_negative", "reply_rate", "negative_reply_rate",
+        "reviews_by_page": [{k: p.get(k) for k in ("name", "reviews", "positive", "neutral", "negative", "topics_positive",
+                                                   "topics_negative", "reply_rate", "negative_reply_rate",
                                                    "negative_unanswered", "template_share")} for p in ins.get("pages", [])],
         "content_by_page": [{k: c.get(k) for k in ("name", "posts_collected", "comments_collected", "ads_checked",
                                                    "followers", "posts", "posts_per_week_90d", "last_post",
@@ -521,6 +546,7 @@ async def business_summary(report_data: dict, *, llm: dict | None, cache_path: P
             f["metric"], f["metric_label"] = m.group(1).strip(), (f.get("metric_label") or m.group(2)).strip()
         elif f.get("metric") and not re.search(r"\d", str(f["metric"])):
             f["metric"] = None
+    await _numbers_for_findings(out, payload, llm)
     if out.get("findings") and not out.get("actions"):  # the model sometimes leaves them out: ask for them alone
         more = await _llm_json(
             SUMMARY_SYSTEM + "\nNow return ONLY {\"actions\": [...]} (2-5), each following from one of the findings given.",

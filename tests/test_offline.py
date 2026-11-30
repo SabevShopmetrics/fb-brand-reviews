@@ -225,3 +225,34 @@ def test_every_dashboard_card_and_number_explains_itself_on_hover():
     assert len(labels) >= 20
     for label in labels:
         assert f"'{label}'" in help_tile, label
+
+
+def test_every_business_finding_shows_a_number():
+    """KFC: 'Храната е и силна, и слаба тема' came without a number. A numberless finding is asked for its number
+    once; one the data cannot back is dropped."""
+    import asyncio
+    from fbreviews import insights
+
+    calls = []
+
+    async def fake(system, payload, llm):
+        calls.append(payload)
+        if "findings" in payload:   # the repair call: a number for the first, none for the second
+            return {"findings": [{"title": "Храната е и силна, и слаба тема", "metric": "55",
+                                  "metric_label": "оплаквания за храната", "text": "55 ревюта се оплакват от храната."}]}
+        return {"headline": "h", "actions": [{"text": "a"}], "findings": [
+            {"title": "Ниски препоръки", "metric": "34%", "metric_label": "препоръки", "text": "34%."},
+            {"title": "Храната е и силна, и слаба тема", "metric": None, "text": "храната е водеща тема"},
+            {"title": "Общо впечатление", "metric": "смесено", "text": "смесено"}]}
+
+    old = insights._llm_json
+    insights._llm_json = fake
+    try:
+        out = asyncio.run(insights.business_summary({"brand": "KFC", "insights": {"pages": [
+            {"name": "KFC", "topics_positive": {"food": 40}, "topics_negative": {"food": 55}}]}},
+            llm={"base_url": "x", "model": "m"}, cache_path=None))
+    finally:
+        insights._llm_json = old
+    assert [f["metric"] for f in out["findings"]] == ["34%", "55"]
+    assert out["findings"][1]["text"].startswith("55")
+    assert calls[0]["reviews_by_page"][0]["topics_negative"] == {"food": 55}   # the model gets the counts

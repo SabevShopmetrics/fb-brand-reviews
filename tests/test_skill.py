@@ -1003,3 +1003,20 @@ def test_a_store_feed_page_that_is_the_saved_brand_page_is_not_added_twice(tmp_p
     m._write("posts/a1.json", {"url": "https://www.facebook.com/a1", "posts": [
         {"permalink": f"https://www.facebook.com/aladinfoods/posts/p{i}"} for i in range(6)]})
     assert adopt_mirror_parents(ws, None, progress=lambda *_: None) == []   # remembered as the same Page
+
+
+def test_a_page_without_a_reviews_tab_is_not_reported_as_gone(tmp_path):
+    """Vapiano Deutschland: the store Pages exist (1.2k followers, posts) but /reviews is 'not available' — they were
+    saved as not_found, so their posts were never collected."""
+    m, _ = load_helpers(tmp_path)
+    m.fb_add_locations([{"name": "Vapiano Stuttgart", "url": "https://www.facebook.com/VapianoStuttgartBolzstrasse"}])
+    opened = []
+    m.fb_open = lambda u: opened.append(u) or ({"ok": False, "state": "not_found"} if u.endswith("/reviews")
+                                               else {"ok": True, "state": "ok"})
+    m._run = lambda expr: "123" if "pageId" in expr else {"name": "Vapiano (Bolzstraße 7)", "followers": 1200}
+    r = m._extract_reviews("https://www.facebook.com/VapianoStuttgartBolzstrasse", name="Vapiano Stuttgart")
+    assert r["status"] == "reviews_disabled" and len(opened) == 2
+    assert r["status"] in m.CONTENT_STATUSES   # so its posts are collected
+    # a Page that is really gone stays not_found
+    m.fb_open = lambda u: {"ok": False, "state": "not_found"}
+    assert m._extract_reviews("https://www.facebook.com/gonepage", name="x")["status"] == "not_found"

@@ -629,6 +629,22 @@ def _extract_reviews(url, max_reviews=None, name=None):
     where = f"Локация {pos}/{len(locs)}" if pos else "Страница"
     _say(f"{where}: {name or _short(url)} — отварям ревютата")
     r = fb_open(rurl)
+    if r.get("state") == "not_found" and rurl != (fb_page_url(url) or url):
+        # Vapiano Deutschland: the store Pages exist but have no reviews tab (/reviews is "not available") — the
+        # Page itself decides: there = reviews switched off (its posts are still collected), gone = not_found
+        p = fb_open(fb_page_url(url) or url)
+        if p.get("ok"):
+            diag = {"tab_state": "reviews_disabled"}
+            try:
+                diag["page_id"] = _run("__fbx.pageId()")
+                head = _run("__fbx.pageSummary()") or {}
+                diag["page"] = {k: head.get(k) for k in ("name",) + PAGE_KEYS if head.get(k)}
+            except Exception:
+                pass
+            _say("  → страницата съществува, но няма раздел с ревюта")
+            return {"status": "reviews_disabled", "reviews_url": rurl, "reviews": [], "diagnostics": diag,
+                    "notes": "the Page has no reviews tab (reviews switched off)"}
+        r = p if p.get("state") != "not_found" else r
     if not r.get("ok"):
         return {"status": r.get("state", "unknown"), "reviews_url": rurl, "reviews": [], "notes": r.get("reason", "")}
     opts = {"pageName": name or "", "maxReviews": max_reviews, "steps": 4, "delayMs": 900}

@@ -220,7 +220,8 @@ def test_every_dashboard_card_and_number_explains_itself_on_hover():
             continue
         assert f"{cid}:" in help_card, cid
     help_tile = t[t.index("const HELP_TILE"):t.index("const HELP_OV")]
-    for label in re.findall(r"\[\s*'([^']+)',", t[t.index("$('tiles').innerHTML"):t.index("$('adList')")]):
-        if label in ("n",) or len(label) < 4:
-            continue
+    blocks = [t[i:t.index("]);", i)] for i in [m.end() for m in re.finditer(r"tileHtml\(\[", t)]]
+    labels = [l for b in blocks for l in re.findall(r"\[\s*'([^']+)',", b)]
+    assert len(labels) >= 20
+    for label in labels:
         assert f"'{label}'" in help_tile, label

@@ -198,10 +198,10 @@ def test_a_model_server_that_never_answers_does_not_hang_the_report():
 
 
 def test_dashboard_menu_reaches_every_brand_when_there_are_many():
-    """28 brands overflowed one hidden-scrollbar strip: 'Всички' got cut off and the rest could not be reached.
-    'Всички' stays pinned, the strip has arrows, and a list jumps to any brand (the only menu on a phone)."""
+    """28 brands overflowed one tab strip. Now: 'Всички брандове' (the page to choose a brand, with search and
+    sorting) and a dropdown with a search box listing every brand A–Z; search matches Latin and Cyrillic."""
     from pathlib import Path
     t = (Path(__file__).resolve().parents[1] / "fbreviews" / "report_template.html").read_text(encoding="utf-8")
-    for needle in ('id="allTab"', 'id="tabL"', 'id="tabR"', 'id="brandPick"', "function tabEdges",
-                   ":is(.tabs,.arr){display:none}"):
+    for needle in ('id="allTab"', 'id="ddBtn"', 'id="ddQ"', 'id="ddList"', 'id="ovQ"', 'id="ovSort"', "const fold"):
         assert needle in t, needle
+    assert 'id="tabs"' not in t and ".ddi.act" not in t   # .act is the numbered action list's class

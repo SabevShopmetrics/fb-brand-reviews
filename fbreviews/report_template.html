@@ -22,15 +22,18 @@ a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
 .top{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--page) 90%,transparent);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid var(--border)}
 .topin{display:flex;align-items:center;gap:12px;min-height:48px}
 .logo{font-weight:650;white-space:nowrap;display:flex;gap:8px;align-items:center}.logo i{width:20px;height:20px;border-radius:6px;background:var(--accent);display:inline-block}
-.tabs{display:flex;gap:2px;overflow-x:auto;scrollbar-width:none;flex:1;min-width:0;padding:6px 0;scroll-behavior:smooth}.tabs::-webkit-scrollbar{display:none}
-.tabs.fl{-webkit-mask-image:linear-gradient(90deg,transparent,#000 28px);mask-image:linear-gradient(90deg,transparent,#000 28px)}
-.tabs.fr{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent)}
-.tabs.fl.fr{-webkit-mask-image:linear-gradient(90deg,transparent,#000 28px,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(90deg,transparent,#000 28px,#000 calc(100% - 28px),transparent)}
-.arr{border:1px solid var(--border);background:var(--surface);color:var(--ink2);border-radius:8px;width:28px;height:28px;padding:0;font:inherit;font-size:16px;line-height:1;cursor:pointer;flex:none}
-.arr:hover{color:var(--ink)}.arr:disabled{opacity:.35;cursor:default}.arr[hidden]{display:none}
-#allTab{flex:none}#allTab[hidden]{display:none}
-#brandPick{flex:none;max-width:190px}#brandPick[hidden]{display:none}
-@media (max-width:640px){.logo b{display:none}.topin{gap:6px}.topin:has(#brandPick:not([hidden])) :is(.tabs,.arr){display:none}#brandPick{flex:1;max-width:none;min-width:0}}
+.dd{position:relative;min-width:0}
+.ddbtn{display:flex;gap:8px;align-items:center;border:1px solid var(--border);background:var(--surface);color:var(--ink);border-radius:8px;padding:5px 10px;font:inherit;font-size:13px;cursor:pointer;max-width:min(340px,100%)}
+.ddbtn span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ddbtn svg{flex:none;opacity:.6;transition:transform .15s}.ddbtn[aria-expanded=true] svg{transform:rotate(180deg)}
+.ddbtn:hover{border-color:var(--muted)}
+.ddpanel{position:absolute;top:calc(100% + 6px);left:0;width:360px;max-width:calc(100vw - 32px);background:var(--surface);border:1px solid var(--border);border-radius:12px;box-shadow:0 14px 36px rgba(0,0,0,.35);padding:8px;z-index:40}
+.ddpanel[hidden]{display:none}.ddpanel input{width:100%}
+.ddlist{max-height:min(60vh,440px);overflow:auto;margin-top:6px;overscroll-behavior:contain}
+.ddi{display:flex;justify-content:space-between;align-items:baseline;gap:10px;width:100%;border:0;background:transparent;color:var(--ink);text-align:left;padding:7px 9px;border-radius:7px;font:inherit;font-size:13px;cursor:pointer}
+.ddi small{color:var(--muted);font-size:12px;white-space:nowrap}.ddi:hover,.ddi.cur{background:var(--wash)}.ddi.on{font-weight:650}.ddi.on span::before{content:"✓ ";color:var(--accent)}
+.ddempty{padding:10px;color:var(--muted);font-size:13px}
+.ovbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:4px 0 12px}.ovbar input{flex:1 1 220px;max-width:360px}
+@media (max-width:640px){.logo b{display:none}.topin{gap:8px}.ddpanel{position:fixed;left:16px;right:16px;top:52px;width:auto;max-width:none}#allTab .lg{display:none}}
 .tab{border:0;background:transparent;color:var(--ink2);border-radius:8px;padding:5px 10px;font:inherit;font-size:13px;cursor:pointer;white-space:nowrap}
 .tab:hover{background:var(--wash)}.tab.on{background:var(--ink);color:var(--page)}.tab small{opacity:.6;margin-left:4px}
 .bar2{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 0}
@@ -94,9 +97,10 @@ button.b{background:var(--ink);color:var(--page);border:0;border-radius:8px;padd
 <body>
 <div id="tip" role="tooltip"></div>
 <header class="top">
-  <div class="wrap topin"><div class="logo"><i></i><b>Facebook бранд</b></div><button class="tab" id="allTab" data-k="" hidden></button>
-    <button class="arr" id="tabL" aria-label="назад" hidden>‹</button><nav class="tabs" id="tabs"></nav><button class="arr" id="tabR" aria-label="напред" hidden>›</button>
-    <select id="brandPick" aria-label="избери бранд" hidden></select></div>
+  <div class="wrap topin"><a class="logo" href="#all" style="color:inherit;text-decoration:none"><i></i><b>Facebook бранд</b></a>
+    <button class="tab" id="allTab" data-k="" hidden>Всички<span class="lg"> брандове</span><small id="allN"></small></button>
+    <div class="dd" id="dd" hidden><button class="ddbtn" id="ddBtn" aria-haspopup="listbox" aria-expanded="false"><span id="ddCur">Избери бранд</span><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      <div class="ddpanel" id="ddPanel" hidden><input type="search" id="ddQ" placeholder="Търси бранд…" autocomplete="off" aria-label="търси бранд"><div class="ddlist" id="ddList" role="listbox"></div></div></div></div>
   <div class="wrap" id="bar">
     <div class="bar2">
       <div class="crumb" id="crumb"></div>
@@ -112,6 +116,8 @@ button.b{background:var(--ink);color:var(--page);border:0;border-radius:8px;padd
 
 <main class="wrap" id="overview" hidden>
   <h2>Всички брандове <span class="note" id="ovMeta"></span></h2>
+  <div class="ovbar"><input type="search" id="ovQ" placeholder="Търси бранд…" autocomplete="off" aria-label="търси бранд">
+    <select id="ovSort" aria-label="подреди"><option value="new">последно обновени</option><option value="az">по име</option><option value="revs">най-много ревюта</option><option value="locs">най-много локации</option><option value="low">най-ниски препоръки</option></select></div>
   <div class="lc" id="ovCards"></div>
   <h2>Сравнение</h2>
   <div class="card tw"><table id="ovTable"></table></div>
@@ -637,12 +643,16 @@ draw();
 /* ---------- all brands ---------- */
 function overviewAll() {
   document.title = 'Facebook — всички брандове'; ACT = null;
-  const rows = SETS.map(s => ({s, st: statsOf(s.data)}));
+  const all = SETS.map(s => ({s, st: statsOf(s.data)})), q = $('ovQ').value.trim().toLowerCase(), by = $('ovSort').value;
+  const rows = all.filter(r => hit(r.s.data.brand, q));
+  const cmpBy = {az: (a, b) => a.s.data.brand.localeCompare(b.s.data.brand, 'bg'), revs: (a, b) => b.st.got - a.st.got,
+    locs: (a, b) => b.st.locs - a.st.locs, low: (a, b) => (a.st.share ?? 101) - (b.st.share ?? 101)}[by];
+  if (cmpBy) rows.sort(cmpBy);
   $('ovMeta').textContent = `${SETS.length} бранда · ${fmt(rows.reduce((a, r) => a + r.st.locs, 0))} локации · ${fmt(rows.reduce((a, r) => a + r.st.got, 0))} ревюта`;
   $('ovCards').innerHTML = rows.map(({s, st}) => `<div class="card loc" style="cursor:pointer" data-k="${esc(s.key)}"><div style="display:flex;gap:10px;align-items:center;justify-content:space-between"><div><div class="nm" style="font-size:15px">${esc(s.data.brand)}</div><div class="sub">${when(s.data.generated_at)}</div></div>
       <div class="ring" style="--p:${st.share ?? 0};--c:var(${pctColor(st.share)})" data-tip="препоръчват (извлечените ревюта)"><span>${st.share == null ? '—' : st.share + '%'}</span></div></div>
       <div class="row"><div><b>${st.locs}</b><span>локации</span></div><div><b>${cmp(st.got)}</b><span>ревюта</span></div><div><b>${st.followers ? cmp(st.followers) : '—'}</b><span>последователи</span></div></div>
-      <div style="margin-top:10px">${st.topNeg ? `<span class="tag neg">▼ ${esc(TOPIC[st.topNeg] || st.topNeg)}</span>` : ''}${st.signals ? `<span class="tag">${st.signals} сигнала</span>` : ''}${st.posts ? `<span class="tag">${fmt(st.posts)} поста</span>` : ''}</div></div>`).join('') || '<div class="empty">Още няма извлечени брандове.</div>';
+      <div style="margin-top:10px">${st.topNeg ? `<span class="tag neg">▼ ${esc(TOPIC[st.topNeg] || st.topNeg)}</span>` : ''}${st.signals ? `<span class="tag">${st.signals} сигнала</span>` : ''}${st.posts ? `<span class="tag">${fmt(st.posts)} поста</span>` : ''}</div></div>`).join('') || (q ? '<div class="empty">Няма бранд с това име.</div>' : '<div class="empty">Още няма извлечени брандове.</div>');
   document.querySelectorAll('#ovCards [data-k]').forEach(c => c.onclick = () => go(c.dataset.k));
   $('ovTable').innerHTML = `<thead><tr><th>Бранд</th><th>Обновено</th><th class="n">Локации</th><th class="n">Ревюта FB</th><th class="n">Извлечени</th><th>Препоръчват</th><th class="n">С отговор</th><th class="n">Постове</th></tr></thead><tbody>${rows.map(({s, st}) => `<tr class="go" data-k="${esc(s.key)}">
     <td><b style="font-weight:600">${esc(s.data.brand)}</b></td><td class="note">${when(s.data.generated_at)}</td><td class="n">${st.locs}</td><td class="n">${fmt(st.fb)}</td><td class="n">${fmt(st.got)}</td>
@@ -652,35 +662,50 @@ function overviewAll() {
 function go(key) { location.hash = key ? encodeURIComponent(key) : 'all'; }
 function show() {
   const h = decodeURIComponent(location.hash.slice(1)), set = SETS.find(s => s.key === h) || (INDEX ? null : SETS[0]);
-  const all = $('allTab'), tabs = $('tabs'), pick = $('brandPick');
-  all.hidden = !INDEX; all.className = 'tab' + (set ? '' : ' on'); all.innerHTML = `Всички<small>${SETS.length}</small>`;
-  tabs.innerHTML = (!INDEX && SETS.length < 2) ? '' :
-    SETS.map(s => `<button class="tab${set && s.key === set.key ? ' on' : ''}" data-k="${esc(s.key)}">${esc(s.data.brand)}</button>`).join('');
-  document.querySelectorAll('.tab').forEach(b => b.onclick = () => go(b.dataset.k));
-  pick.hidden = SETS.length < 7;   // many brands: a list to jump to any of them
-  pick.innerHTML = `<option value="">${set ? esc(set.data.brand) : 'Избери бранд…'}</option>` +
-    [...SETS].sort((a, b) => a.data.brand.localeCompare(b.data.brand, 'bg')).map(s => `<option value="${esc(s.key)}">${esc(s.data.brand)}</option>`).join('');
-  pick.onchange = () => { if (pick.value) go(pick.value); };
-  const on = tabs.querySelector('.tab.on');
-  if (on) tabs.scrollLeft = on.offsetLeft - tabs.offsetLeft - (tabs.clientWidth - on.offsetWidth) / 2;
-  else tabs.scrollLeft = 0;
-  tabEdges();
+  const multi = INDEX || SETS.length > 1;
+  $('allTab').hidden = !INDEX; $('allTab').className = 'tab' + (set ? '' : ' on'); $('allN').textContent = SETS.length;
+  $('dd').hidden = !multi; CUR = set ? set.key : null;
+  $('ddCur').textContent = set ? set.data.brand : 'Избери бранд';
+  ddClose();
   $('overview').hidden = !!set; $('brandview').hidden = !set; $('bar').hidden = !set;
   if (set) mount(set); else overviewAll();
   window.scrollTo(0, 0);
 }
-function tabEdges() {   // arrows and faded edges only where more brands are hidden
-  const t = $('tabs'), l = t.scrollLeft > 2, r = t.scrollLeft + t.clientWidth < t.scrollWidth - 2;
-  t.classList.toggle('fl', l); t.classList.toggle('fr', r);
-  $('tabL').hidden = !l && !r; $('tabR').hidden = !l && !r; $('tabL').disabled = !l; $('tabR').disabled = !r;
+// the brand menu: a button with the current brand, a panel with a search box and every brand A–Z
+let CUR = null, ACTI = -1;
+const TR = {а:'a',б:'b',в:'v',г:'g',д:'d',е:'e',ж:'zh',з:'z',и:'i',й:'y',к:'k',л:'l',м:'m',н:'n',о:'o',п:'p',р:'r',с:'s',т:'t',у:'u',ф:'f',х:'h',ц:'ts',ч:'ch',ш:'sh',щ:'sht',ъ:'a',ь:'y',ю:'yu',я:'ya'};
+// 'ко' finds Costa, 'tehno' finds Технополис: both sides in one Latin spelling
+const fold = t => String(t || '').toLowerCase().replace(/[а-я]/g, c => TR[c] ?? c).replace(/c(?!h)/g, 'k').replace(/q/g, 'k').replace(/w/g, 'v').replace(/x/g, 'ks').replace(/[^a-z0-9]+/g, ' ').trim();
+const hit = (name, q) => !q || fold(name).includes(fold(q)) || String(name).toLowerCase().includes(q);
+const BYNAME = () => [...SETS].sort((a, b) => a.data.brand.localeCompare(b.data.brand, 'bg'));
+function ddRender() {
+  const q = $('ddQ').value.trim().toLowerCase(), list = BYNAME().filter(s => hit(s.data.brand, q));
+  ACTI = list.length ? Math.max(0, list.findIndex(s => s.key === CUR)) : -1;
+  $('ddList').innerHTML = list.map((s, i) => { const st = statsOf(s.data); return `<button class="ddi${s.key === CUR ? ' on' : ''}${i === ACTI ? ' cur' : ''}" role="option" data-k="${esc(s.key)}"><span>${esc(s.data.brand)}</span><small>${st.locs} лок. · ${cmp(st.got)} ревюта</small></button>`; }).join('')
+    || '<div class="ddempty">Няма бранд с това име.</div>';
+  $('ddList').querySelectorAll('.ddi').forEach(b => b.onclick = () => { ddClose(); go(b.dataset.k); });
+  ddMark(false);
 }
-$('tabs').addEventListener('scroll', tabEdges, {passive: true});
-window.addEventListener('resize', tabEdges);
-$('tabs').addEventListener('wheel', e => {   // a mouse wheel scrolls the brand strip sideways
-  if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { $('tabs').scrollLeft += e.deltaY; e.preventDefault(); }
-}, {passive: false});
-$('tabL').onclick = () => $('tabs').scrollBy({left: -$('tabs').clientWidth * 0.8});
-$('tabR').onclick = () => $('tabs').scrollBy({left: $('tabs').clientWidth * 0.8});
+function ddMark(scroll = true) {
+  const items = [...$('ddList').querySelectorAll('.ddi')];
+  items.forEach((b, i) => b.classList.toggle('cur', i === ACTI));
+  if (items[ACTI]) items[ACTI].scrollIntoView({block: scroll ? 'nearest' : 'center'});
+}
+function ddOpen() { $('ddPanel').hidden = false; $('ddBtn').setAttribute('aria-expanded', 'true'); $('ddQ').value = ''; ddRender(); $('ddQ').focus(); }
+function ddClose() { $('ddPanel').hidden = true; $('ddBtn').setAttribute('aria-expanded', 'false'); }
+$('ddBtn').onclick = e => { e.stopPropagation(); $('ddPanel').hidden ? ddOpen() : ddClose(); };
+$('ddPanel').onclick = e => e.stopPropagation();
+document.addEventListener('click', ddClose);
+$('ddQ').oninput = ddRender;
+$('ddQ').onkeydown = e => {
+  const n = $('ddList').querySelectorAll('.ddi').length;
+  if (e.key === 'ArrowDown' && n) { ACTI = (ACTI + 1) % n; ddMark(); e.preventDefault(); }
+  else if (e.key === 'ArrowUp' && n) { ACTI = (ACTI - 1 + n) % n; ddMark(); e.preventDefault(); }
+  else if (e.key === 'Enter' && n) { const b = $('ddList').querySelectorAll('.ddi')[ACTI]; if (b) { ddClose(); go(b.dataset.k); } }
+  else if (e.key === 'Escape') { ddClose(); $('ddBtn').focus(); }
+};
+$('allTab').onclick = () => go('');
+$('ovQ').oninput = overviewAll; $('ovSort').onchange = overviewAll;
 window.addEventListener('hashchange', show);
 show();
 </script>

@@ -3,7 +3,7 @@ import json
 import sys
 from pathlib import Path
 
-from fbreviews.agents import install_skill, task_text
+from fbreviews.agents import install_skill, task_text, task_text_content
 from fbreviews.pipeline import load_results, progress_of
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,6 +26,15 @@ def test_install_and_task(tmp_path):
     assert (aw / "fb_extract.js").exists() and m._JS
     t = task_text("Zara", aw, 50, None, 1, False)
     assert "reviews.md" in t and "fb_progress()" in t
+
+
+def test_content_task_names_the_brand_pages_found_from_store_posts(tmp_path):
+    # Billa: the brand Page found from the store feeds sat in brand_todo, but the content task only named posts_todo,
+    # so the agent read files for three rounds and never opened it.
+    _, aw = load_helpers(tmp_path)
+    t = task_text_content("Billa", aw, 1)
+    assert "fb_progress()['brand_todo']" in t and "fb_extract_brand(" in t
+    assert t.index("brand_todo") < t.index("posts_todo")
 
 
 def test_helpers_files(tmp_path):

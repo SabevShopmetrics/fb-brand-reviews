@@ -145,10 +145,12 @@ def task_text_content(brand: str, aw: Path, round_no: int) -> str:
         f'Brand: "{brand}". The reviews of every Page are already saved. Now collect the CONTENT of the same Pages: '
         "their posts, then the comments under the posts. Do not search, do not add locations, do not redo reviews.",
         f"Skill: read {skill} (print(open(r'{skill}').read())) and follow it. In short, run these cells:",
+        "0) for b in fb_progress()['brand_todo']:   # brand Pages found from the store Pages' posts; do these first\n"
+        "       r = fb_extract_brand(b['url'], name=b['name']); print(b['name'], r)",
         "1) for p in fb_progress()['posts_todo']:\n       r = fb_extract_posts(p['url'], name=p['name']); print(p['name'], r)\n"
         "       if r.get('status') in ('login_required', 'blocked', 'stopped', 'cap_reached'): break",
         "2) r = fb_extract_comments(); print(r)   # repeat this cell while r['done'] is False and r has no 'stopped'",
-        "Then finish with the summary (complete = posts_todo is empty and comments_todo is 0).",
+        "Then finish with the summary (complete = brand_todo and posts_todo are empty and comments_todo is 0).",
         *( [f"This is content round {round_no}: continue where the last one stopped."] if round_no > 1 else []),
     ])
 

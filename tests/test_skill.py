@@ -787,8 +787,15 @@ def test_brand_pages_of_another_country_are_refused(tmp_path):
         {"name": "dm Romania", "url": "https://www.facebook.com/dmRomania", "scope": "România"},
         {"name": "Costa Coffee", "url": "https://www.facebook.com/costacoffee", "scope": "global"},
     ])
-    assert r["added"] == 2 and len(r["refused"]) == 2
-    assert [b["url"].rsplit("/", 1)[-1] for b in m.fb_brand_pages()] == ["dmBulgaria", "costacoffee"]
+    assert r["added"] == 1 and len(r["refused"]) == 3   # the global Page goes too: there is a Bulgarian one
+    assert [b["url"].rsplit("/", 1)[-1] for b in m.fb_brand_pages()] == ["dmBulgaria"]
+    # KFC: the global Page recorded first is dropped once the country's own Page comes
+    m2, _ = load_helpers(tmp_path / "kfc")
+    m2._CFG["country"] = "Bulgaria"
+    assert m2.fb_add_brand_pages([{"name": "KFC (@KFC)", "url": "https://www.facebook.com/KFC", "scope": "global"}])["added"] == 1
+    r = m2.fb_add_brand_pages([{"name": "KFC (@KFC.Bulgaria)", "url": "https://www.facebook.com/KFC.Bulgaria",
+                                "scope": "Bulgaria"}])
+    assert [b["url"].rsplit("/", 1)[-1] for b in m2.fb_brand_pages()] == ["KFC.Bulgaria"] and r["refused"]
     m._CFG["country"] = "all"
     assert m.fb_add_brand_pages([{"name": "dm Deutschland", "url": "https://www.facebook.com/dm.Deutschland"}])["added"] == 1
 

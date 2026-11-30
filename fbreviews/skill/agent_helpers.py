@@ -1388,6 +1388,13 @@ def fb_add_brand_pages(items):
         _say(f"Официална страница на бранда: {it.get('name') or _short(url)}")
         known.add(url)
         added += 1
+    if target and any((_brand_page_country(b) or "").lower() == target.lower() for b in pages):
+        # 'KFC България' has its own Page: the worldwide one (another language, another market) is not this run's
+        world = [b for b in pages if str(b.get("scope") or "").strip().lower() in ("global", "world", "international")]
+        if world:
+            pages = [b for b in pages if b not in world]
+            refused += [f"{b.get('name') or _short(b['url'])} (global)" for b in world]
+            added -= len([b for b in world if b["url"] not in {x["url"] for x in _read("brand_pages.json", [])}])
     _write("brand_pages.json", pages)
     # a brand page that slipped into the location list is moved out of it
     locs = _read("locations.json", [])

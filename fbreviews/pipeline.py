@@ -126,6 +126,9 @@ def load_results(run_dir: Path, folder: str = "results") -> list[LocationResult]
             loc = {k: v for k, v in loc.items() if k in LocationPage.model_fields}
             loc.setdefault("name", loc.get("url", f.stem))
             status = d.get("status") if d.get("status") in STATUSES else "error"
+            if d.get("status") == "suspect":  # a brand Page whose reviews looked misread: what was read is partial
+                fb = d.get("fallback_status")
+                status = fb if fb in STATUSES else ("partial" if d.get("reviews") else "summary_only")
             rt, rp = d.get("review_total"), d.get("recommend_pct")
             out.append(LocationResult(location=LocationPage(**loc), status=status, reviews_url=d.get("reviews_url"),
                                       review_total=int(rt) if isinstance(rt, (int, float)) else None,

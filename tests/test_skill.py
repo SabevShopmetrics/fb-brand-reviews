@@ -1139,3 +1139,15 @@ def test_many_different_page_checks_with_nothing_saved_are_stopped(tmp_path):
     # real work in between (a location saved) starts the count again
     m._write("results/x.json", {"location": {"url": "https://www.facebook.com/x"}, "status": "ok"})
     assert ns["poke"](1000) == "ok"
+
+
+def test_a_suspect_brand_page_is_reported_as_partial_not_error(tmp_path):
+    from fbreviews.pipeline import load_results
+    ws = tmp_path / "workspace"
+    (ws / "brand").mkdir(parents=True)
+    (ws / "brand" / "aladinfoods.json").write_text(json.dumps({
+        "location": {"name": "Aladin Foods", "url": "https://www.facebook.com/aladinfoods"}, "status": "suspect",
+        "notes": "only 7 of 2241 reviews loaded; extractor health failed: null_verdict",
+        "reviews": [{"reviewer": "A", "text": "ok", "recommends": True}]}))
+    (r,) = load_results(tmp_path, "brand")
+    assert r.status == "partial" and "health failed" in (r.notes or "")

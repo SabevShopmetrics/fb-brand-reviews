@@ -776,6 +776,22 @@ def test_locations_from_another_country_are_refused(tmp_path):
     assert [l["url"].rsplit("/", 1)[-1] for l in m.fb_locations()] == ["dominos.mladost", "dominos.lozenets"]
 
 
+def test_uk_and_german_addresses_keep_their_locations(tmp_path):
+    """'Five Guys UK': a postcode or a city as the address's last part is not another country, and England /
+    Scotland are the United Kingdom — none of these locations may be refused."""
+    m, _ = load_helpers(tmp_path)
+    assert m.fb_country("12 Oxford St, London W1D 2LT") is None
+    assert m.fb_country("Alexanderplatz 1, 10178 Berlin") is None
+    assert m.fb_country("Glasgow, Scotland") == m.fb_country("Manchester M1 1AA, England") == "United Kingdom"
+    m._CFG["country"] = "United Kingdom"
+    r = m.fb_add_locations([
+        {"name": "Five Guys Oxford St", "url": "https://www.facebook.com/fg1", "address": "12 Oxford St, London W1D 2LT"},
+        {"name": "Five Guys Glasgow", "url": "https://www.facebook.com/fg2", "address": "Buchanan St, Glasgow, Scotland"},
+        {"name": "Five Guys Paris", "url": "https://www.facebook.com/fg3", "address": "Champs-Élysées, Paris, France"},
+    ])
+    assert r["added"] == 2 and len(r["refused"]) == 1
+
+
 def test_brand_pages_of_another_country_are_refused(tmp_path):
     """'dm България' must not pull in dm Deutschland's Page (a German feed in a Bulgarian report)."""
     m, _ = load_helpers(tmp_path)

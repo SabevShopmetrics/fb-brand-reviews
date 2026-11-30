@@ -99,7 +99,19 @@ _COUNTRY_BG = {"българия": "Bulgaria", "румъния": "Romania", "г�
                "украйна": "Ukraine", "нидерландия": "Netherlands", "холандия": "Netherlands", "белгия": "Belgium",
                "швейцария": "Switzerland", "португалия": "Portugal", "словения": "Slovenia", "словакия": "Slovakia",
                "черна гора": "Montenegro", "албания": "Albania", "босна и херцеговина": "Bosnia and Herzegovina"}
-_COUNTRY_EN = {"us": "United States", "usa": "United States", "uk": "United Kingdom", "bg": "Bulgaria"}
+_COUNTRY_EN = {"us": "United States", "usa": "United States", "uk": "United Kingdom", "bg": "Bulgaria",
+               "england": "United Kingdom", "scotland": "United Kingdom", "wales": "United Kingdom",
+               "northern ireland": "United Kingdom", "great britain": "United Kingdom", "britain": "United Kingdom",
+               "deutschland": "Germany", "the netherlands": "Netherlands", "uae": "United Arab Emirates",
+               "türkiye": "Turkey", "românia": "Romania", "ελλάδα": "Greece"}
+# an address's last part counts as a country only when it is one ('London W1D 2LT', '10178 Berlin' are not)
+_KNOWN_COUNTRIES = set(_COUNTRY_BG.values()) | set(_COUNTRY_EN.values()) | set(
+    "United States|Canada|Mexico|Brazil|Argentina|Chile|Colombia|Peru|Ecuador|Venezuela|Panama|Costa Rica|Guatemala|"
+    "Dominican Republic|Puerto Rico|Australia|New Zealand|Japan|China|Hong Kong|Taiwan|South Korea|Korea|India|"
+    "Pakistan|Bangladesh|Sri Lanka|Indonesia|Malaysia|Singapore|Philippines|Thailand|Vietnam|United Arab Emirates|"
+    "Saudi Arabia|Qatar|Kuwait|Bahrain|Oman|Egypt|Morocco|Tunisia|Algeria|South Africa|Nigeria|Kenya|Israel|Lebanon|"
+    "Jordan|Ireland|Denmark|Sweden|Norway|Finland|Iceland|Estonia|Latvia|Lithuania|Luxembourg|Malta|Monaco|Georgia|"
+    "Armenia|Azerbaijan|Kazakhstan|Russia|Belarus|Kosovo|Andorra|Liechtenstein|San Marino".split("|"))
 _US_STATES = set("AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC "
                  "ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY".split())
 
@@ -118,7 +130,7 @@ def fb_country(text):
             return _COUNTRY_EN[low]
         if p2 in _US_STATES and len(parts) >= 2:
             return "United States"   # '538 S. National Ave, Springfield, MO'
-        if re.fullmatch(r"[A-Z][A-Za-z .'-]{2,40}", p2) and len(parts) >= 2:
+        if p2 in _KNOWN_COUNTRIES and len(parts) >= 2:
             return p2   # an English country name, as Facebook prints it
         return None
     return None

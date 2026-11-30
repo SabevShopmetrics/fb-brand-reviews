@@ -940,3 +940,66 @@ def test_a_run_cut_off_while_writing_its_final_report_is_resumed(tmp_path):
     _mark_final(d, True)                                      # final report written
     assert unfinished_run(tmp_path, "Дивака") is None
     assert json.loads((d / "meta.json").read_text())["brand"] == "Дивака"
+
+
+def test_store_pages_showing_another_pages_posts_lead_to_the_brands_own_page(tmp_path):
+    """Billa България: Facebook search gave a small catalogue page as 'the brand', while every BILLA store Page
+    showed facebook.com/BillaBulgaria's posts — the report counted the brand's 800 posts as the stores' own."""
+    from fbreviews.models import LocationPage, LocationResult, Post
+    from fbreviews.pipeline import adopt_mirror_parents, content_todo, drop_reposts
+    m, _ = load_helpers(tmp_path)
+    ws = m._WS
+    m._CFG["country"] = "Bulgaria"
+    m.fb_add_brand_pages([{"name": "Billa Промоции И Каталози", "url": "https://www.facebook.com/billa.bg", "scope": "Bulgaria"}])
+    stores = ["https://www.facebook.com/sofia.serdika", "https://www.facebook.com/sofia.dianabad"]
+    m.fb_add_locations([{"name": f"BILLA {i}", "url": u} for i, u in enumerate(stores)])
+    feed = [{"permalink": f"https://www.facebook.com/BillaBulgaria/posts/pfbid{i}", "text": f"Игра {i}"} for i in range(6)]
+    feed.append({"permalink": "https://www.facebook.com/reel/123/", "text": "reel"})
+    own = {"permalink": "https://www.facebook.com/sofia.serdika/posts/pfbidOWN", "text": "Само в Сердика"}
+    m._write("posts/sofia-serdika.json", {"url": stores[0], "posts": feed + [own]})
+    m._write("posts/sofia-dianabad.json", {"url": stores[1], "posts": feed})
+    m._write("posts/billa-bg.json", {"url": "https://www.facebook.com/billa.bg", "posts": []})
+    for f, u in (("sofia-serdika", stores[0]), ("sofia-dianabad", stores[1])):
+        m._write(f"results/{f}.json", {"location": {"name": f, "url": u}, "status": "no_reviews"})
+    m._write("brand/billa-bg.json", {"location": {"name": "Billa", "url": "https://www.facebook.com/billa.bg"}, "status": "summary_only"})
+
+    assert adopt_mirror_parents(ws, "Bulgaria", progress=lambda *_: None) == ["https://www.facebook.com/billabulgaria"]
+    assert adopt_mirror_parents(ws, "Bulgaria", progress=lambda *_: None) == []   # once
+    assert content_todo(ws)["posts_todo"] == 1   # the run is not finished until that Page is collected
+    m.PHASE = "content"
+    assert "fb_extract_brand" in m._next_step_now()
+
+    # the agent opens it: the real name replaces the handle
+    m.fb_page_summary = lambda url: {"state": "ok", "name": "BILLA Bulgaria", "followers": 664000}
+    m._run = lambda expr: "555" if "pageId" in expr else {}
+    m.LITE = True
+    m.fb_extract_brand("https://www.facebook.com/billabulgaria")
+    assert [b["name"] for b in m.fb_brand_pages()][-1] == "BILLA Bulgaria"
+
+    # a store's copies of the brand's posts are not the store's own, even before the brand Page is collected
+    mk = lambda url, posts: LocationResult(location=LocationPage(name=url, url=url), status="ok",
+                                           posts=[Post(**p) for p in posts])
+    (l1, l2) = drop_reposts([], [mk(stores[0], feed + [own]), mk(stores[1], feed)])
+    assert [p.text for p in l1.posts] == ["Само в Сердика"] and l2.posts == []
+    assert "facebook.com/billabulgaria" in l2.notes
+    # a store that posts itself keeps its posts
+    (l3,) = drop_reposts([], [mk(stores[0], [dict(own, permalink=own["permalink"] + str(i)) for i in range(6)])])
+    assert len(l3.posts) == 6
+
+
+def test_a_store_feed_page_that_is_the_saved_brand_page_is_not_added_twice(tmp_path):
+    """Аладин Фуудс: the brand Page saved as profile.php?id=N; its stores show facebook.com/aladinfoods — the same
+    Page under its handle. Opening it shows the same page id: no second brand section with the same reviews."""
+    m, _ = load_helpers(tmp_path)
+    ws = m._WS
+    m._write("brand_pages.json", [{"name": "Аладин", "url": "https://www.facebook.com/profile.php?id=100064013650263"},
+                                  {"name": "aladinfoods", "url": "https://www.facebook.com/aladinfoods", "found_by": "store_pages"}])
+    m.fb_page_summary = lambda url: {"state": "ok", "name": "Аладин Фуудс"}
+    m._run = lambda expr: "100064013650263" if "pageId" in expr else {}
+    r = m.fb_extract_brand("https://www.facebook.com/aladinfoods")
+    assert r["status"] == "duplicate" and len(m.fb_brand_pages()) == 1
+    from fbreviews.pipeline import adopt_mirror_parents
+    m._write("locations.json", [{"name": "A", "url": "https://www.facebook.com/a1"}])
+    m._write("posts/a1.json", {"url": "https://www.facebook.com/a1", "posts": [
+        {"permalink": f"https://www.facebook.com/aladinfoods/posts/p{i}"} for i in range(6)]})
+    assert adopt_mirror_parents(ws, None, progress=lambda *_: None) == []   # remembered as the same Page

@@ -864,6 +864,9 @@ def _next_step(locs, todo, brand_todo):
     if fb_stopped():
         return f"STOPPED: {fb_stopped()} — finish the round now and report it"
     if PHASE == "content":
+        if brand_todo:  # found from the store Pages' posts during this phase
+            return ("extract the brand Page(s) in brand_todo with fb_extract_brand(url, name=...) first (the store "
+                    "Pages show its posts), then continue with fb_extract_posts() / fb_extract_comments()")
         if _posts_todo() or _comments_todo():
             return "content: call fb_extract_posts() / fb_extract_comments() as content.md says"
         return "DONE: posts and comments are complete — finish the round now with the summary; open no more pages"
@@ -1434,7 +1437,18 @@ def fb_extract_brand(url, name=None, max_reviews=None):
     summary = fb_page_summary(page)
     if summary.get("state") in ("login_required", "blocked", "stopped", "cap_reached"):
         return {"status": summary["state"], "url": page, "reason": summary.get("reason")}
-    scope = next((b.get("scope") for b in fb_brand_pages() if b.get("url") == page), None)
+    entry = next((b for b in fb_brand_pages() if b.get("url") == page), {})
+    scope = entry.get("scope")
+    if entry.get("found_by") == "store_pages":
+        same = _same_brand_page(page)
+        if same:  # e.g. the brand Page saved as profile.php?id=N and its handle: one Page, one section
+            _write("brand_pages.json", [b for b in fb_brand_pages() if b.get("url") != page])
+            _write("mirror_skip.json", sorted(set(_read("mirror_skip.json", [])) | {urlsplit(page).path.strip("/").lower()}))
+            _say(f"  {_short(page)} е същата страница като {_short(same)} — не я добавям втори път")
+            return {"status": "duplicate", "url": page, "same_as": same}
+        if summary.get("name"):
+            _write("brand_pages.json", [dict(b, name=summary["name"]) if b.get("url") == page else b
+                                        for b in fb_brand_pages()])
     loc = {"name": summary.get("name") or name or page, "url": page, "source": "brand_page",
            "country": (scope if scope and str(scope).lower() not in ("global", "country", "world") else None)}
     for k in PAGE_KEYS + DETAIL_KEYS:
@@ -1454,6 +1468,25 @@ def fb_extract_brand(url, name=None, max_reviews=None):
         diag["ads"] = summary["ads"]
     res["diagnostics"] = diag
     return fb_save_result(loc, res, folder="brand")
+
+
+def _same_brand_page(page):
+    """The open Page's id equals another brand Page's id (profile.php?id=N, or the id saved with its posts) → that
+    Page's URL, else None."""
+    try:
+        pid = str(_run("__fbx.pageId()") or "")
+    except Exception:
+        return None
+    if not pid:
+        return None
+    for b in fb_brand_pages():
+        if b.get("url") == page:
+            continue
+        ids = {parse_qs(urlsplit(b["url"]).query).get("id", [""])[0],
+               str((_read(f"posts/{fb_slug(b['url'])}.json", {}) or {}).get("page_id") or "")}
+        if pid in ids:
+            return b["url"]
+    return None
 
 
 # ------------------------------------------------------------------ Phase 3 / 4: the Pages' posts and their comments

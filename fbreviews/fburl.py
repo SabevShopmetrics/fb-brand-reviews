@@ -80,6 +80,37 @@ def post_key(url: str) -> str:
     return f"{host}{u.path.rstrip('/').lower()}" + (f"?{keep}" if keep else "")
 
 
+_POST_AUTHOR = re.compile(r"https?://(?:www\.|m\.|web\.)?facebook\.com/([^/?#]+)/posts/", re.I)
+_NOT_A_PAGE = {"permalink.php", "profile.php", "story.php", "groups", "watch", "reel", "photo", "photo.php"}
+
+
+def post_author(permalink: str) -> str | None:
+    """The Page handle in a post's permalink (facebook.com/<handle>/posts/...), lower case; None when it names none."""
+    m = _POST_AUTHOR.match(str(permalink or "").strip())
+    h = m.group(1).lower() if m else None
+    return None if not h or h in _NOT_A_PAGE else h
+
+
+def page_handle(page_url: str) -> str | None:
+    """facebook.com/<handle> → handle (lower case); profile.php?id=N → N."""
+    u = urlsplit(normalize_page_url(page_url) or str(page_url or ""))
+    tail = u.path.strip("/").split("/")[0].lower() if u.path.strip("/") else ""
+    if tail in ("", "profile.php"):
+        return parse_qs(u.query).get("id", [None])[0]
+    return tail
+
+
+def mirror_parent(permalinks, page_url: str) -> str | None:
+    """A store's Page whose feed is another Page's posts (Facebook shows the brand Page's posts on every store Page
+    of a chain: BILLA Bulgaria (Сердика) → facebook.com/BillaBulgaria) → that Page's handle; None for a Page that
+    posts itself. Needs 5+ posts that name their Page and 60% of them naming the same other Page."""
+    hs = [h for h in (post_author(p) for p in permalinks or []) if h]
+    if len(hs) < 5:
+        return None
+    best = max(set(hs), key=hs.count)
+    return best if best != page_handle(page_url) and hs.count(best) / len(hs) >= 0.6 else None
+
+
 _BRAND_COUNTRY = {"българия": "Bulgaria", "bulgaria": "Bulgaria", "bg": "Bulgaria", "румъния": "Romania",
                   "romania": "Romania", "românia": "Romania", "гърция": "Greece", "greece": "Greece",
                   "сърбия": "Serbia", "serbia": "Serbia", "србија": "Serbia", "македония": "North Macedonia",

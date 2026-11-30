@@ -24,7 +24,8 @@ from .cdp_bridge import BridgeThread, facebook_logged_in
 from .classify import classify_replies
 from .config import Settings
 from .export import summarize, write_excel, write_json
-from .fburl import country_from_brand, normalize_page_url, page_slug as fburl_slug, post_key, slug
+from .fburl import (country_from_brand, mirror_parent, normalize_page_url, page_handle, page_slug as fburl_slug,
+                    post_author, post_key, slug)
 from .models import Ad, BrandReport, LocationPage, LocationResult, Post, PostComment, Reply, Review
 
 logger = logging.getLogger("fbreviews.pipeline")
@@ -300,6 +301,11 @@ def content_todo(ws: Path) -> dict:
                 url = normalize_page_url((d.get("location") or {}).get("url", "")) or ""
                 if url:
                     pages.add(fburl_slug(url))
+    try:  # a brand Page added during the content phase (found from the store Pages' posts) is still to collect
+        brands = json.loads((ws / "brand_pages.json").read_text())
+    except (OSError, ValueError):
+        brands = []
+    pages |= {fburl_slug(b["url"]) for b in brands if isinstance(b, dict) and b.get("url")}
     have = {f.stem for f in (ws / "posts").glob("*.json")} if (ws / "posts").exists() else set()
     unread, read = set(), set()  # by post: a post shown on several Pages is read once
     for f in (ws / "posts").glob("*.json") if (ws / "posts").exists() else []:
@@ -310,6 +316,45 @@ def content_todo(ws: Path) -> dict:
         except (OSError, ValueError, AttributeError):
             continue
     return {"posts_todo": len(pages - have), "comments_todo": len(unread - read)}
+
+
+def adopt_mirror_parents(ws: Path, country: str | None = None, progress=print) -> list[str]:
+    """Store Pages that show another Page's posts (2+ stores, or the only store) point to the brand's own Page in
+    this country — Facebook search can miss it (BILLA Bulgaria = facebook.com/BillaBulgaria, search gave a small
+    catalogue page). Such a Page is added to brand_pages.json (found_by store_pages) so the run collects it; a
+    handle already known, or found to be the same Page as a known one (mirror_skip.json), is not added again."""
+    def read(name, default):
+        try:
+            return json.loads((ws / name).read_text())
+        except (OSError, ValueError):
+            return default
+    brands = read("brand_pages.json", [])
+    locs = read("locations.json", [])
+    known = {page_handle(x.get("url", "")) for x in brands + locs if isinstance(x, dict)} | set(read("mirror_skip.json", []))
+    brand_slugs = {fburl_slug(b.get("url", "")) for b in brands if isinstance(b, dict)}
+    counts: dict[str, int] = {}
+    for f in sorted((ws / "posts").glob("*.json")) if (ws / "posts").exists() else []:
+        if f.stem in brand_slugs:
+            continue
+        try:
+            d = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        h = mirror_parent([p.get("permalink") for p in d.get("posts", []) if isinstance(p, dict)], d.get("url", ""))
+        if h and h not in known:
+            counts[h] = counts.get(h, 0) + 1
+    added = []
+    for h, n in sorted(counts.items(), key=lambda x: -x[1]):
+        if n < 2 and len(locs) > 1:
+            continue
+        url = f"https://www.facebook.com/{h}"
+        scope = None if str(country or "all").lower() in ("all", "world", "всички") else country
+        brands.append({"name": h, "url": url, "scope": scope, "found_by": "store_pages"})
+        added.append(url)
+        progress(f"Постовете на {n} локации са на страницата facebook.com/{h} — добавям я като страница на бранда")
+    if added:
+        (ws / "brand_pages.json").write_text(json.dumps(brands, ensure_ascii=False, indent=1))
+    return added
 
 
 def dedupe_pages(brand_results: list[LocationResult], results: list[LocationResult]) -> list[LocationResult]:
@@ -340,8 +385,17 @@ def drop_reposts(brand_results: list[LocationResult], results: list[LocationResu
     is counted under the brand Page (or the first Page that has it), not again under every location."""
     seen: set[str] = set()
     out = []
+    brand_ids = {id(b) for b in brand_results}
     for r in brand_results + results:
-        keep, dropped = [], 0
+        keep, dropped, mirror_note = [], 0, ""
+        parent = None if id(r) in brand_ids else mirror_parent([p.permalink for p in r.posts], r.location.url)
+        if parent:  # the store's feed is the brand Page's feed: those posts are the brand's, not this store's
+            own = page_handle(r.location.url)
+            mine = [p for p in r.posts if post_author(p.permalink) == own]
+            if len(mine) != len(r.posts):
+                mirror_note = (f"{len(r.posts) - len(mine)} поста са на страницата facebook.com/{parent} (показват се "
+                               "във всяка локация) — не са на локацията")
+                r = r.model_copy(update={"posts": mine})
         for p in r.posts:
             k = post_key(p.permalink) if p.permalink else None
             if k and k in seen:
@@ -350,9 +404,10 @@ def drop_reposts(brand_results: list[LocationResult], results: list[LocationResu
             if k:
                 seen.add(k)
             keep.append(p)
-        if dropped:
-            note = f"{dropped} поста са на друга страница (на бранда или друга локация) и се броят там"
-            r = r.model_copy(update={"posts": keep, "notes": "; ".join(x for x in (r.notes, note) if x)})
+        notes = [x for x in (mirror_note, dropped and f"{dropped} поста са на друга страница (на бранда или друга "
+                                                       "локация) и се броят там") if x]
+        if notes:
+            r = r.model_copy(update={"posts": keep, "notes": "; ".join(x for x in (r.notes, *notes) if x)})
         out.append(r)
     return out
 
@@ -414,6 +469,7 @@ async def _content_rounds(run_dir, brand, s, llm, browser, ws, config, country, 
 
     idle = 0
     for k in range(1, s.max_rounds + 1):
+        adopt_mirror_parents(ws, country, progress)
         before = progress_of(run_dir)
         if before["stopped"] or (not before["posts_todo"] and not before["comments_todo"]):
             return

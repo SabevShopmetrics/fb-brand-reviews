@@ -318,7 +318,7 @@ def _done_guard(name):
         return
     nxt = fb_progress()["next"]
     if nxt.startswith("DONE"):
-        raise RuntimeError(f"{name}: {nxt}. Return your final summary now (complete=true).")
+        _refuse(f"{name}: {nxt}. Return your final summary now (complete=true).")
 
 
 _OPEN_RECENT = []
@@ -330,12 +330,13 @@ def fb_open(url):
     Returns {'ok': bool, 'state': 'ok'|'login_required'|'blocked'|'not_found'|'cap_reached'|'stopped', 'url': ...}.
     The agent opening the same page again and again is refused (Domino's: one brand Page opened 30+ times)."""
     if sys._getframe(1).f_globals is not globals():   # called by the agent, not by a helper
+        _held_guard("fb_open")
         _done_guard("fb_open")
         key = str(url or "").split("?")[0].rstrip("/").lower()
         _OPEN_RECENT.append(key)
         del _OPEN_RECENT[:-10]
         if _OPEN_RECENT.count(key) > OPEN_REPEAT_LIMIT:
-            raise RuntimeError(
+            _refuse(
                 f"fb_open: you opened {_short(url)} {_OPEN_RECENT.count(key) - 1} times already; reading it again "
                 f"will not change anything. Do what fb_progress()['next'] says: {fb_progress()['next']}")
     _JS_SEEN.clear()   # a new page: the same check may now give a new answer
@@ -387,37 +388,88 @@ JS_REPEAT_LIMIT = 6
 _JS_SEEN = {}   # (expression, answer) -> times, on the current page (fb_open clears it)
 
 
-def fb_js(expression):
-    """Run the bundled extractor (+ the workspace override, if any) plus `expression` in the page, e.g.
-    fb_js("__fbx.extract({})"), fb_js("__fbx.pageState()"), fb_js("__fbx.posts().length").
-    The same expression run again and again (polling a page that does not change) is refused after a few times:
-    the agent once spent 60 steps on one check (Fornetti)."""
-    agent = sys._getframe(1).f_globals is not globals()   # the agent's own check, not a helper's
-    if not agent:
-        return _run(expression)
+REFUSAL_LIMIT = 10   # guard refusals the agent may ignore in one round before it is held to the helpers
+_REFUSED = {"n": 0}
+
+
+def _refuse(msg):
+    """A guard says no. The agent once ignored 43 refusals in a row and then went around fb_js (Vapiano): after
+    REFUSAL_LIMIT refusals in a round its own page reads (fb_js, fb_open, raw js) are all refused — only the helpers
+    that collect (fb_extract_reviews / fb_extract_brand / fb_extract_posts / fb_extract_comments ...) still work."""
+    _REFUSED["n"] += 1
+    raise RuntimeError(msg)
+
+
+def _held_guard(name):
+    if _REFUSED["n"] >= REFUSAL_LIMIT:
+        _REFUSED["n"] += 1
+        raise RuntimeError(
+            f"{name}: refused — you ignored {REFUSAL_LIMIT}+ refusals this round, so your own page reads are switched "
+            f"off until the round ends. Only the collecting helpers work now. Do exactly this: {_next_step_now()} "
+            "— or, if that is not possible, return your final summary now.")
+
+
+def _agent_js(expression, run):
+    """The repeat guards for the agent's own page checks (fb_js, and the browser's raw js the agent may call)."""
+    _held_guard("fb_js")
     _done_guard("fb_js")
     if expression == _JS_REPEAT["expr"]:
         _JS_REPEAT["n"] += 1
     else:
         _JS_REPEAT.update(expr=expression, n=1)
     if _JS_REPEAT["n"] > JS_REPEAT_LIMIT:
-        raise RuntimeError(
+        _refuse(
             f"fb_js: this exact check ran {_JS_REPEAT['n'] - 1} times in a row and the page does not change. Stop "
             "polling. For a location's reviews call fb_extract_reviews(url, name=...) once and save what it returns "
             "(a short list Facebook ends itself is saved as partial); then go on to the next item of "
             "fb_progress()['todo'] — never wait on one page.")
-    out = _run(expression)
-    if agent:
-        key = (expression, str(out)[:4000])
-        _JS_SEEN[key] = _JS_SEEN.get(key, 0) + 1
-        if _JS_SEEN[key] > JS_REPEAT_LIMIT:
-            # KFC: scroll + count alternated 70 times, the count stuck at 174 — "in a row" never fired
-            raise RuntimeError(
-                f"fb_js: this check gave the same answer {_JS_SEEN[key] - 1} times on this page; scrolling or polling "
-                "by hand will not get more. Never collect reviews or posts with your own fb_js loops: use the "
-                "helpers (fb_extract_brand(url) for a brand Page, fb_extract_reviews(url, name=...) for a location). "
-                f"Do what fb_progress()['next'] says: {_next_step_now()}")
+    out = run(expression)
+    key = (expression, str(out)[:4000])
+    _JS_SEEN[key] = _JS_SEEN.get(key, 0) + 1
+    if _JS_SEEN[key] > JS_REPEAT_LIMIT:
+        # KFC: scroll + count alternated 70 times, the count stuck at 174 — "in a row" never fired
+        _refuse(
+            f"fb_js: this check gave the same answer {_JS_SEEN[key] - 1} times on this page; scrolling or polling "
+            "by hand will not get more. Never collect reviews or posts with your own fb_js loops: use the "
+            "helpers (fb_extract_brand(url) for a brand Page, fb_extract_reviews(url, name=...) for a location). "
+            f"Do what fb_progress()['next'] says: {_next_step_now()}")
     return out
+
+
+def fb_js(expression):
+    """Run the bundled extractor (+ the workspace override, if any) plus `expression` in the page, e.g.
+    fb_js("__fbx.extract({})"), fb_js("__fbx.pageState()"), fb_js("__fbx.posts().length").
+    The same expression run again and again (polling a page that does not change) is refused after a few times:
+    the agent once spent 60 steps on one check (Fornetti)."""
+    if sys._getframe(1).f_globals is not globals():   # the agent's own check, not a helper's
+        return _agent_js(expression, _run)
+    return _run(expression)
+
+
+def _from_agent_cell(f):
+    """The agent's own code runs as '<cell N>' in the REPL (directly, or through the REPL's counting wrapper)."""
+    if f.f_code.co_filename.startswith("<cell"):
+        return True
+    return f.f_code.co_name == "counted" and bool(f.f_back) and f.f_back.f_code.co_filename.startswith("<cell")
+
+
+def _guard_raw_js():
+    """The browser's own js() (browser_harness.helpers.js) goes through the same guards when the agent calls it
+    directly; the helpers and the browser library itself call it freely."""
+    h = sys.modules.get("browser_harness.helpers")
+    if h is None or not hasattr(h, "js"):
+        return
+    raw = getattr(h.js, "_fbx_raw", h.js)
+
+    def js(expression, *a, **k):
+        if not _from_agent_cell(sys._getframe(1)):   # the helpers, browser-harness, the REPL's own page checks
+            return raw(expression, *a, **k)
+        return _agent_js(expression, lambda e: raw(e, *a, **k))
+    js._fbx_raw = raw
+    h.js = js
+
+
+_guard_raw_js()
 
 
 # ------------------------------------------------------------------ discovery
@@ -587,7 +639,7 @@ def _idle_guard(name):
     else:
         _IDLE.update(sig=sig, n=1)
     if _IDLE["n"] > IDLE_READ_LIMIT:
-        raise RuntimeError(
+        _refuse(
             f"{name}: you read the lists {_IDLE['n'] - 1} times and nothing changed in between — analysing them "
             f"again will not move the run. Do what fb_progress()['next'] says: {_next_step_now()}")
 

@@ -1020,3 +1020,36 @@ def test_a_page_without_a_reviews_tab_is_not_reported_as_gone(tmp_path):
     # a Page that is really gone stays not_found
     m.fb_open = lambda u: {"ok": False, "state": "not_found"}
     assert m._extract_reviews("https://www.facebook.com/gonepage", name="x")["status"] == "not_found"
+
+
+def test_agent_cannot_go_around_the_guards_with_the_browsers_raw_js(tmp_path):
+    """Vapiano: refused 43 times by fb_js, the agent switched to the browser's own h.js and repeated one failing
+    check again. Raw js from the agent's cell is guarded too, and after 10 ignored refusals its page reads stop."""
+    import sys, types
+    fake = types.ModuleType("browser_harness.helpers")
+    calls = []
+    fake.js = lambda e, *a, **k: calls.append(e) or "same"
+    sys.modules["browser_harness.helpers"] = fake
+    try:
+        m, _ = load_helpers(tmp_path)
+        m._done_guard = lambda name: None
+        m._next_step_now = lambda: "extract the next location in todo with fb_extract_reviews(url, name=...)"
+        cell = compile("def poke(e):\n    return h.js(e)\n", "<cell 7>", "exec")
+        ns = {"h": fake}
+        exec(cell, ns)
+        refused = 0
+        for _ in range(30):
+            try:
+                ns["poke"]("document.title")
+            except RuntimeError as e:
+                refused += 1
+                last = str(e)
+        assert refused >= 20 and len(calls) <= 7 + 0   # the browser was hardly touched
+        assert "switched off" in last and "fb_extract_reviews" in last
+        # the helpers themselves still reach the page
+        assert m._js.__module__ and fake.js("x") == "same"   # called from this test (not a cell): passes
+        # loading the helpers again (next round) wraps once, not twice
+        m2, _ = load_helpers(tmp_path / "r2")
+        assert getattr(fake.js, "_fbx_raw", None) is not None and not hasattr(fake.js._fbx_raw, "_fbx_raw")
+    finally:
+        sys.modules.pop("browser_harness.helpers", None)

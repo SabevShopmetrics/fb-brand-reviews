@@ -25,10 +25,25 @@ def country_folder(country: str | None) -> str:
 
 
 def run_country(run_dir: Path) -> str | None:
+    """The run's country: meta.json, else (no country set) the country of most of its saved Pages (>= 60%)."""
     try:
-        return json.loads((Path(run_dir) / "meta.json").read_text()).get("country")
+        c = json.loads((Path(run_dir) / "meta.json").read_text()).get("country")
     except (OSError, ValueError):
-        return None
+        c = None
+    if str(c or "").strip().lower() not in WORLD:
+        return c
+    try:
+        r = json.loads((Path(run_dir) / "report.json").read_text())
+    except (OSError, ValueError):
+        return c
+    seen = [((x.get("location") or {}).get("country") or "").strip()
+            for x in (r.get("brand_sections") or []) + (r.get("locations") or []) if isinstance(x, dict)]
+    seen = [x for x in seen if x]
+    if seen:
+        top = max(set(seen), key=seen.count)
+        if seen.count(top) >= 0.6 * len(seen):
+            return top
+    return c
 
 
 def output_root(run_dir: Path) -> Path:

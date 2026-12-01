@@ -92,3 +92,33 @@ def test_migration_dry_run_apply_and_refuse(tmp_path):
     assert (tmp_path / "united-kingdom" / d.name / "meta.json").exists() and not d.exists()
     assert (tmp_path / "international" / w.name).exists()
     assert (tmp_path / "runs" / "current.pid").exists()
+
+
+def test_migration_can_leave_the_running_runs_folder_in_place(tmp_path):
+    import json as _j
+    import os as _os
+    import importlib.util as iu
+    from pathlib import Path as P
+    spec = iu.spec_from_file_location("mig", P(__file__).resolve().parents[1] / "scripts" / "move_to_country_folders.py")
+    mig = iu.module_from_spec(spec); spec.loader.exec_module(mig)
+    out = tmp_path / "output"
+    for n in ("a-uk_20261201-010101", "b-uk_20261201-020202"):
+        (out / n).mkdir(parents=True)
+        (out / n / "meta.json").write_text(_j.dumps({"brand": n, "country": "United Kingdom"}))
+    (out / "runs").mkdir()
+    (out / "runs" / "current.pid").write_text(str(_os.getpid()))   # a live run
+    assert mig.main(["--apply", "--out", str(out)]) == 2               # refused without --skip
+    assert mig.main(["--apply", "--out", str(out), "--skip", "b-uk_20261201-020202"]) == 0
+    assert (out / "b-uk_20261201-020202").exists() and not (out / "a-uk_20261201-010101").exists()
+
+
+def test_a_run_without_a_country_goes_where_most_of_its_pages_are(tmp_path):
+    import json as _j
+    from fbreviews.layout import country_folder, run_country
+    d = tmp_path / "krivoto_20261127-003230"; d.mkdir()
+    (d / "meta.json").write_text(_j.dumps({"brand": "Кривото", "country": None}))
+    loc = lambda c: {"location": {"name": "x", "url": "u", "country": c}}
+    (d / "report.json").write_text(_j.dumps({"locations": [loc("Bulgaria")] * 4 + [loc("Greece")]}))
+    assert country_folder(run_country(d)) == "bulgaria"
+    (d / "report.json").write_text(_j.dumps({"locations": [loc("Bulgaria"), loc("Greece")]}))   # no clear majority
+    assert country_folder(run_country(d)) == "international"

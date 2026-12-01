@@ -1,7 +1,7 @@
 """Move old flat runs output/<brand>_<ts>/ into output/<country>/<brand>_<ts>/.
 
 Dry run by default (prints what it would move); --apply moves. Refuses while a scrape is running
-(output/runs/current.pid points to a live process). Never touches output/runs/, queue.txt or index.html.
+(output/runs/current.pid points to a live process), unless --skip names the folder that run uses. Never touches output/runs/, queue.txt or index.html.
 Run it when the queue is idle, then `python -m fbreviews dashboard` to rebuild output/index.html links.
     .venv/bin/python scripts/move_to_country_folders.py [--apply] [--out output]
 """
@@ -37,11 +37,14 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--apply", action="store_true", help="really move (default: only show)")
     ap.add_argument("--out", type=Path, default=Path("output"))
+    ap.add_argument("--skip", action="append", default=[], metavar="DIR",
+                    help="leave this run folder where it is (the one being scraped); allows moving the rest while a run goes")
     a = ap.parse_args(argv)
-    if pid := running(a.out):
+    skip = {Path(x).name for x in a.skip}
+    if (pid := running(a.out)) and not skip:
         print(f"REFUSED: a run is going (pid {pid}, {a.out}/runs/current.pid). Try again when the queue is idle.")
         return 2
-    moves = plan(a.out)
+    moves = [m for m in plan(a.out) if m[0].name not in skip]
     for src, dst in moves:
         if dst.exists():
             print(f"skip (exists): {src} -> {dst}")

@@ -1750,6 +1750,12 @@ def fb_extract_posts(url, name=None):
                 break
         if st.get("done"):
             break
+    if st.get("reason") == "throttled":   # Facebook stopped serving the feed: nothing here is the Page's real timeline
+        pace = _read("pace.json", {})
+        _write("pace.json", {**pace, "day": date.today().isoformat(), "pages": DAILY_PAGE_CAP, "last": time.time()})
+        _say("⏸ Facebook спря да зарежда постове (временно ограничение на акаунта) — Дневният лимит се смята за "
+             "изчерпан; продължава утре (--resume), тази страница остава за по-късно")
+        return {"status": "cap_reached", "posts": 0, "reason": "Facebook throttled the feed"}
     got = _safe_posts()
     posts = got if len(got) >= len(posts) else posts
     pid = None

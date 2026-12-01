@@ -826,7 +826,12 @@ window.__fbx = (function () {
       if (Date.now() - t0 > budget) break;   // a throttled background tab: hand back what we have, the caller loops
       if (st.stable >= 6 && Date.now() - st.lastNewAt > 12000) {
         window.scrollTo(0, document.documentElement.scrollHeight); await sleep(delay * 2);
-        if (accumulatePosts().order.length === c) { reason = 'no_more'; break; }
+        if (accumulatePosts().order.length === c) {
+          // Facebook throttling the account: the feed stays on grey placeholders under a spinner with this note
+          // (seen from 19:43 after a long day: every Page stopped at its first post). Not the end of the timeline.
+          var stuck = /taking longer than expected|отнема повече време от очакваното/i.test(document.body.innerText || '');
+          reason = stuck ? 'throttled' : 'no_more'; break;
+        }
       }
     }
     acc = accumulatePosts();

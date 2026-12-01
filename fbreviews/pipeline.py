@@ -811,7 +811,10 @@ async def run(
                 progress(f"   {BROWSER_GONE} — спирам; продължава с --resume, щом браузърът е отворен пак.")
                 browser_gone = True  # no content rounds without a browser
                 break
-            if after["stopped"] or sm.get("stop_reason") in STOP_STATES:
+            if sm.get("stop_reason") == "cap_reached" and not after["stopped"]:
+                progress("⏸ Дневният лимит / ограничение от Facebook — спирам за днес; продължава с --resume.")
+                break
+            if after["stopped"] or sm.get("stop_reason") in ("login_required", "blocked"):
                 progress(f"Спрях заради Facebook: {after['stopped'] or sm.get('stop_reason')}. "
                          "Проверете акаунта в OpenWork и продължете по-късно с --resume.")
                 break

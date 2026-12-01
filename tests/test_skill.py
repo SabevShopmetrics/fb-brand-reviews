@@ -1257,3 +1257,40 @@ def test_a_store_page_that_only_mirrors_the_brands_posts_is_not_scrolled_to_the_
                         mine[:calls["n"] * 10] if "collectedPosts" in e else None)
     m.fb_extract_posts("https://www.facebook.com/store2", name="Store 2")
     assert calls["n"] == 30 and m._read("posts/store2.json", {})["reason"] != "mirror"
+
+
+def test_a_throttled_feed_is_not_saved_and_pauses_the_run_like_the_daily_cap(tmp_path, monkeypatch):
+    """From 19:43 Facebook stopped loading posts below the first one ('This is taking longer than expected'): every
+    Page was saved with 1 post. A throttled feed is now not saved (the Page stays to do), the day's page cap is used
+    up so nothing else is opened, and the run says 'Дневният лимит' so the queue sleeps and resumes the brand."""
+    m, _ = load_helpers(tmp_path)
+    monkeypatch.setattr(m.time, "sleep", lambda s: None)
+    m.fb_open = lambda url: {"ok": True, "state": "ok"}
+    said = []
+    monkeypatch.setattr(m, "_say", said.append)
+
+    def run(expr):
+        if "scrollPosts" in expr:
+            return {"count": 1, "done": True, "reason": "throttled"}
+        if "collectedPosts" in expr:
+            return [{"permalink": "https://www.facebook.com/x/posts/1", "comments": 0}]
+        return None
+    m._run = run
+    r = m.fb_extract_posts("https://www.facebook.com/slowpage", name="Slow")
+    assert r["status"] == "cap_reached"
+    assert not (tmp_path / "posts" / "slowpage.json").exists()
+    assert any("Дневният лимит" in s for s in said)
+    assert m._read("pace.json", {})["pages"] >= m.DAILY_PAGE_CAP
+
+
+def test_the_queue_waits_on_the_daily_cap_instead_of_stopping_for_good():
+    # the login/check stop stays first in the queue; the cap must just never be reported as a Facebook stop
+    q = (Path(__file__).resolve().parents[1] / "scripts" / "queue.sh").read_text()
+    assert q.index("Спрях заради Facebook|") < q.index('grep -q "Дневният лимит"')
+    src = (Path(__file__).resolve().parents[1] / "fbreviews" / "pipeline.py").read_text()
+    assert 'if after["stopped"] or sm.get("stop_reason") in ("login_required", "blocked")' in src
+
+
+def test_the_extractor_knows_a_stuck_feed():
+    js = (Path(__file__).resolve().parents[1] / "fbreviews" / "js" / "fb_extract.js").read_text()
+    assert "stuck ? 'throttled' : 'no_more'" in js and "taking longer than expected" in js

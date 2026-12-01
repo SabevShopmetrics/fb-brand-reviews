@@ -1176,3 +1176,48 @@ def test_a_post_date_is_never_kept_as_the_page_address():
     real = "ул. „Витошка“ 12, София, България"
     assert LocationPage(name="x", url="https://www.facebook.com/x", address=real).address == real
     assert LocationPage(name="x", url="https://www.facebook.com/x", address="1 Sunday Street, London").address
+
+
+def test_content_rounds_stop_at_once_when_openworks_browser_is_gone(tmp_path, monkeypatch):
+    """OpenWork's browser closed mid-run: the rounds failed in a second each and the run ended as '3 rounds without
+    progress'. Now it stops after the first round with a line the queue knows: it waits for the browser and resumes."""
+    import asyncio as aio
+
+    import fbreviews.agents as agents
+    import fbreviews.pipeline as pl
+    run_dir = tmp_path / "chain_20261126-100000"
+    ws = run_dir / "workspace"
+    (ws / "brand").mkdir(parents=True)
+    (ws / "brand" / "chainpage.json").write_text(json.dumps(
+        {"location": {"name": "Chain", "url": "https://www.facebook.com/chainpage"}, "status": "ok", "reviews": []}))
+    calls, said = [], []
+
+    async def fake_agent(*a, **k):
+        calls.append(k.get("phase"))
+
+    async def no_finalize(*a, **k):
+        return None
+    monkeypatch.setattr(agents, "run_agent", fake_agent)
+    monkeypatch.setattr(pl, "finalize", no_finalize)
+    monkeypatch.setattr(pl, "browser_alive", lambda s, wait=0: False)
+
+    class S:
+        max_rounds = 5
+        openwork_cdp_url = "http://127.0.0.1:9"
+    aio.run(pl._content_rounds(run_dir, "Chain", S(), None, None, ws, {}, None, said.append))
+    assert calls == ["content"]
+    assert any(pl.BROWSER_GONE in m for m in said)
+    q = (Path(__file__).resolve().parents[1] / "scripts" / "queue.sh").read_text()
+    assert pl.BROWSER_GONE in q
+
+
+def test_browser_alive_needs_a_reachable_openwork_tab(monkeypatch):
+    import fbreviews.pipeline as pl
+
+    class S:
+        openwork_cdp_url = "http://127.0.0.1:9"     # nothing listens there
+    assert pl.browser_alive(S(), wait=0) is False
+
+    class Hidden:
+        openwork_cdp_url = None                     # not OpenWork: cannot tell, never stop the run
+    assert pl.browser_alive(Hidden()) is True

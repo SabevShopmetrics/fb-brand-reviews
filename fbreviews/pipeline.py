@@ -530,6 +530,32 @@ async def finalize(run_dir: Path, brand: str, s: Settings, use_llm: bool = True,
     return report
 
 
+BROWSER_GONE = "✗ браузърът на OpenWork изчезна"
+
+
+def browser_alive(s, wait: int = 120) -> bool:
+    """Is OpenWork's browser still there (CDP answers, a web tab is open)? Once it closes, browser-use cannot reattach
+    and every later round fails in a second, so the run stops and the queue resumes it when the browser is back.
+    Retries for `wait` seconds first (a short hiccup is not a closed browser). No OpenWork URL = cannot tell = True."""
+    import time
+    import urllib.request
+
+    cdp = getattr(s, "openwork_cdp_url", None)
+    if not cdp:
+        return True
+    end = time.monotonic() + wait
+    while True:
+        try:
+            tabs = json.load(urllib.request.urlopen(cdp.rstrip("/") + "/json", timeout=5))
+            if any(t.get("type") == "page" and (t.get("url") or "").startswith("http") for t in tabs):
+                return True
+        except Exception:  # noqa: BLE001
+            pass
+        if time.monotonic() >= end:
+            return False
+        time.sleep(15)
+
+
 async def _content_rounds(run_dir, brand, s, llm, browser, ws, config, country, progress) -> None:
     """Phase 3 / 4 after every location's reviews: the posts of each saved Page, then the comments under them.
     Separate agent rounds with their own short task, so a long content phase never delays the reviews."""
@@ -560,6 +586,9 @@ async def _content_rounds(run_dir, brand, s, llm, browser, ws, config, country, 
             progress(f"   междинен отчет: {run_dir / 'report.html'}")
         except Exception as e:  # noqa: BLE001
             logger.warning("interim report failed: %s", e)
+        if not await asyncio.to_thread(browser_alive, s):
+            progress(f"   {BROWSER_GONE} — спирам; продължава с --resume, щом браузърът е отворен пак.")
+            return
         if (after["posts_todo"], after["comments_todo"]) == (before["posts_todo"], before["comments_todo"]):
             idle += 1
             if idle >= 3:
@@ -639,6 +668,7 @@ async def run(
                  "country": country, "posts": posts,
                  "lite": lite, "hidden": hidden})
     locations_given = False
+    browser_gone = False
     if locations_file:
         raw = json.loads(Path(locations_file).read_text())
         locs = [x if isinstance(x, dict) else {"name": x, "url": x} for x in raw]
@@ -733,6 +763,10 @@ async def run(
                 except Exception as e:
                     logger.warning("interim report failed: %s", e)
 
+            if not (lite and hidden) and not await asyncio.to_thread(browser_alive, s):
+                progress(f"   {BROWSER_GONE} — спирам; продължава с --resume, щом браузърът е отворен пак.")
+                browser_gone = True  # no content rounds without a browser
+                break
             if after["stopped"] or sm.get("stop_reason") in STOP_STATES:
                 progress(f"Спрях заради Facebook: {after['stopped'] or sm.get('stop_reason')}. "
                          "Проверете акаунта в OpenWork и продължете по-късно с --resume.")
@@ -753,7 +787,7 @@ async def run(
                 progress(f"   рундът не донесе напредък — опитвам отново ({idle_rounds}/3)…")
             else:
                 idle_rounds = 0
-        if not lite and not progress_of(run_dir)["stopped"] and posts:
+        if not lite and not progress_of(run_dir)["stopped"] and posts and not browser_gone:
             await _content_rounds(run_dir, brand, s, llm, browser, ws, config, country, progress)
     finally:
         try:

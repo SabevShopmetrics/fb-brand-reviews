@@ -68,8 +68,9 @@ PY
       say "⛔ Facebook поиска вход/проверка при $brand — опашката спира (провери акаунта в OpenWork)"
       exit 2
     fi
-    # the run could not even start (model / OpenWork gone) or fell back to lite (logged out): not a real try
-    if grep -qE "✗ моделът не отговаря|BridgeError|минавам автоматично на лек режим" "$log"; then
+    # the run could not even start (model / OpenWork gone), lost OpenWork's browser midway, or fell back to lite
+    # (logged out): not a real try — wait_ready waits for the browser, then run_bg.sh resumes the unfinished run
+    if grep -qE "✗ моделът не отговаря|BridgeError|минавам автоматично на лек режим|✗ браузърът на OpenWork изчезна" "$log"; then
       bad=$((bad + 1))
       if [ $bad -le 6 ]; then  # at most 6 such restarts per brand, so a wrong check can never loop for ever
         say "  $brand не тръгна както трябва (модел / браузър / вход) — изчаквам и пускам пак"

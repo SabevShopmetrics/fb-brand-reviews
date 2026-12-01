@@ -1221,3 +1221,39 @@ def test_browser_alive_needs_a_reachable_openwork_tab(monkeypatch):
     class Hidden:
         openwork_cdp_url = None                     # not OpenWork: cannot tell, never stop the run
     assert pl.browser_alive(Hidden()) is True
+
+
+def test_a_store_page_that_only_mirrors_the_brands_posts_is_not_scrolled_to_the_end(tmp_path, monkeypatch):
+    """Pret A Manger UK: 245 store Pages each show ~200 posts, 90%+ of them the brand Page's own (same permalinks).
+    Scrolling each to the end took ~7 min a Page (26 h for duplicates). Once 40+ are read and 90% of the last 40 are
+    already saved under another Page, the store stops; its own posts read so far are kept."""
+    m, _ = load_helpers(tmp_path)
+    monkeypatch.setattr(m.time, "sleep", lambda s: None)
+    m.fb_open = lambda url: {"ok": True, "state": "ok"}
+    brand = [{"permalink": f"https://www.facebook.com/chain/posts/p{i}", "comments": 0} for i in range(300)]
+    m._write("posts/chain.json", {"url": "https://www.facebook.com/chain", "posts": brand})
+    own = [{"permalink": f"https://www.facebook.com/store1/posts/own{i}", "comments": 0} for i in range(3)]
+    calls = {"n": 0}
+
+    def run(expr):
+        if "scrollPosts" in expr:
+            calls["n"] += 1
+            return {"count": min(calls["n"] * 10, 300), "done": calls["n"] >= 30}
+        if "collectedPosts" in expr:
+            return own + brand[:max(0, calls["n"] * 10 - 3)]
+        return None
+    m._run = run
+    r = m.fb_extract_posts("https://www.facebook.com/store1", name="Store 1")
+    saved = m._read("posts/store1.json", {})
+    assert calls["n"] < 30 and saved["reason"] == "mirror"
+    assert {p["permalink"] for p in own} <= {p["permalink"] for p in saved["posts"]}
+    assert r["status"] == "ok"
+
+    # a Page with its own posts (nothing shared) is still read to the end
+    calls["n"] = 0
+    mine = [{"permalink": f"https://www.facebook.com/store2/posts/x{i}", "comments": 0} for i in range(300)]
+    m._run = lambda e: ({"count": min((calls.__setitem__("n", calls["n"] + 1) or calls["n"]) * 10, 300),
+                         "done": calls["n"] >= 30} if "scrollPosts" in e else
+                        mine[:calls["n"] * 10] if "collectedPosts" in e else None)
+    m.fb_extract_posts("https://www.facebook.com/store2", name="Store 2")
+    assert calls["n"] == 30 and m._read("posts/store2.json", {})["reason"] != "mirror"

@@ -1687,6 +1687,29 @@ def _safe_posts():
     return got if isinstance(got, list) else []
 
 
+MIRROR_MIN, MIRROR_SHARE = 40, 0.9   # a store Page whose last 40 posts are 90% another Page's: stop scrolling it
+
+
+def _posts_saved_elsewhere(page):
+    """Post keys already saved under other Pages, or None for a brand Page (always read to the end)."""
+    slug = fb_slug(page)
+    if (_WS / "brand" / f"{slug}.json").exists() or slug in {fb_slug(b.get("url", "")) for b in
+                                                              _read("brand_pages.json", []) if isinstance(b, dict)}:
+        return None
+    keys = set()
+    for f in (_WS / "posts").glob("*.json") if (_WS / "posts").exists() else []:
+        if f.stem != slug:
+            keys |= {_post_key(p["permalink"]) for p in (_read(f"posts/{f.name}", {}) or {}).get("posts", [])
+                     if isinstance(p, dict) and p.get("permalink")}
+    return keys
+
+
+def _only_mirrors(posts, elsewhere):
+    tail = [p for p in posts if isinstance(p, dict) and p.get("permalink")][-MIRROR_MIN:]
+    return bool(elsewhere) and len(tail) >= MIRROR_MIN and \
+        sum(_post_key(p["permalink"]) in elsewhere for p in tail) >= MIRROR_SHARE * len(tail)
+
+
 def fb_extract_posts(url, name=None):
     """Phase 3. All posts of one Page (its timeline): date, text, type (photo / album / video / reel / link / text),
     photos, reactions, comments, shares, views, permalink → posts/<slug>.json. Paced like everything else; returns
@@ -1698,6 +1721,7 @@ def fb_extract_posts(url, name=None):
         return {"status": (r or {}).get("state", "unknown"), "posts": 0}
     opts = {"steps": 6, "delayMs": 1100, "maxPosts": MAX_POSTS, "since": POSTS_SINCE, "budgetMs": 8000}
     deadline, last, st, errors, posts, k = time.time() + SCROLL_MAX_S, -1, {}, 0, [], 0
+    elsewhere = _posts_saved_elsewhere(page)
     while time.time() < deadline:
         try:
             st = _run("__fbx.scrollPosts(" + json.dumps(opts) + ")")
@@ -1720,6 +1744,10 @@ def fb_extract_posts(url, name=None):
         if k % 5 == 0:  # keep a snapshot: a later failure never loses what was already read
             got = _safe_posts()
             posts = got if len(got) >= len(posts) else posts
+            if _only_mirrors(posts, elsewhere):
+                _say(f"  постовете тук са на друга страница (вече записани) — спирам на {len(posts)}")
+                st = {"reason": "mirror"}
+                break
         if st.get("done"):
             break
     got = _safe_posts()

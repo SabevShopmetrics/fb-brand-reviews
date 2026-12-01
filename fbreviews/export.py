@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
@@ -72,8 +73,8 @@ def _sheet(wb: Workbook, title: str, headers: list[str], rows: list[list], width
     ws.append(headers)
     for c in ws[1]:
         c.fill, c.font = HEADER_FILL, HEADER_FONT
-    for r in rows:
-        ws.append(r)
+    for r in rows:  # a control character in scraped text (e.g. a vertical tab) makes openpyxl refuse the whole file
+        ws.append([ILLEGAL_CHARACTERS_RE.sub("", v) if isinstance(v, str) else v for v in r])
     for i, w in enumerate(widths, 1):
         ws.column_dimensions[get_column_letter(i)].width = w
     for row in ws.iter_rows(min_row=2):

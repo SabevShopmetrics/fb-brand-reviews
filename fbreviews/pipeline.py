@@ -478,6 +478,40 @@ def drop_reposts(brand_results: list[LocationResult], results: list[LocationResu
     return out
 
 
+def write_country_reports(report: BrandReport, run_dir: Path) -> list[Path]:
+    """A brand whose locations are in 2+ countries: one more report per country in output/<country>/<brand>/
+    (report.json / .html / .xlsx) with that country's locations and brand Pages; a brand Page with no country goes in
+    every one. Brand-wide insights are left out (they describe all countries). No timestamp in the folder name, so
+    the queue and resume never take it for a run; it is rewritten each time the run is finalized."""
+    from .fburl import slug as _slug
+    from .html_report import write_html
+    from .layout import WORLD, country_folder
+
+    def cf(r):
+        c = (r.location.country or "").strip()
+        return None if c.lower() in WORLD else country_folder(c)
+
+    groups: dict[str, list] = {}
+    for r in report.locations:
+        if cf(r):
+            groups.setdefault(cf(r), []).append(r)
+    if len(groups) < 2:
+        return []
+    root, made = output_root(run_dir), []
+    for c, locs in sorted(groups.items()):
+        sub = report.model_copy(update={"locations": locs, "insights": {},
+                                        "brand_sections": [b for b in report.brand_sections if cf(b) in (None, c)]})
+        sub.brand_pages = [b.location.url for b in sub.brand_sections]
+        sub.summary = summarize(sub)
+        d = root / c / _slug(report.brand)
+        d.mkdir(parents=True, exist_ok=True)
+        write_json(sub, d / "report.json")
+        write_excel(sub, d / "report.xlsx")
+        write_html(json.loads((d / "report.json").read_text()), d / "report.html")
+        made.append(d / "report.json")
+    return made
+
+
 async def finalize(run_dir: Path, brand: str, s: Settings, use_llm: bool = True, interim: bool = False) -> BrandReport:
     _mark_final(run_dir, False)  # until this report is written, the run is not finished (a hang here must be resumed)
     loaded = load_results(run_dir, "brand")
@@ -521,6 +555,11 @@ async def finalize(run_dir: Path, brand: str, s: Settings, use_llm: bool = True,
     from .html_report import write_html
 
     write_html(json.loads((run_dir / "report.json").read_text()), run_dir / "report.html")
+    if not interim:
+        try:  # a brand in several countries: one report per country too; never let it break the run
+            write_country_reports(report, run_dir)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("country reports not written: %s", e)
     try:  # output/index.html — every brand so far, one tab each; never let it break the run
         from .html_report import write_index
 

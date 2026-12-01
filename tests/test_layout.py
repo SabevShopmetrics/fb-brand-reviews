@@ -122,3 +122,49 @@ def test_a_run_without_a_country_goes_where_most_of_its_pages_are(tmp_path):
     assert country_folder(run_country(d)) == "bulgaria"
     (d / "report.json").write_text(_j.dumps({"locations": [loc("Bulgaria"), loc("Greece")]}))   # no clear majority
     assert country_folder(run_country(d)) == "international"
+
+
+def _loc(name, country, brand=False):
+    from fbreviews.models import LocationPage, LocationResult
+    return LocationResult(location=LocationPage(name=name, url=f"https://www.facebook.com/{name}", country=country),
+                          status="ok", is_brand=brand)
+
+
+def test_a_brand_in_several_countries_gets_one_report_per_country(tmp_path):
+    import json as _j
+    from fbreviews.models import BrandReport
+    from fbreviews.pipeline import write_country_reports
+    out = tmp_path / "output"
+    run = out / "international" / "costa-coffee_20261127-224243"; run.mkdir(parents=True)
+    rep = BrandReport(brand="Costa Coffee",
+                      brand_sections=[_loc("costa", None, True), _loc("costaindia", "India", True)],
+                      locations=[_loc("leeds", "United Kingdom"), _loc("york", "United Kingdom"),
+                                 _loc("delhi", "India"), _loc("nowhere", None)])
+    made = write_country_reports(rep, run)
+    assert sorted(p.parent.parent.name for p in made) == ["india", "united-kingdom"]
+    uk = _j.loads((out / "united-kingdom" / "costa-coffee" / "report.json").read_text())
+    assert [l["location"]["name"] for l in uk["locations"]] == ["leeds", "york"]
+    assert [b["location"]["name"] for b in uk["brand_sections"]] == ["costa"]          # no country = every report
+    india = _j.loads((out / "india" / "costa-coffee" / "report.json").read_text())
+    assert [b["location"]["name"] for b in india["brand_sections"]] == ["costa", "costaindia"]
+    assert (out / "india" / "costa-coffee" / "report.html").exists()
+    assert (out / "india" / "costa-coffee" / "report.xlsx").exists()
+    from fbreviews.layout import find_runs
+    assert find_runs(out) == [run]                       # the country reports are not runs (queue / resume ignore them)
+
+
+def test_a_one_country_brand_gets_no_extra_reports(tmp_path):
+    from fbreviews.models import BrandReport
+    from fbreviews.pipeline import write_country_reports
+    run = tmp_path / "output" / "united-kingdom" / "wagamama-uk_20261201-015212"; run.mkdir(parents=True)
+    rep = BrandReport(brand="Wagamama UK", locations=[_loc("a", "United Kingdom"), _loc("b", None)])
+    assert write_country_reports(rep, run) == []
+
+
+def test_excel_drops_control_characters_instead_of_failing(tmp_path):
+    from fbreviews.export import write_excel
+    from fbreviews.models import BrandReport, Post
+    r = _loc("fornetti", "Romania")
+    r = r.model_copy(update={"posts": [Post(text="Hot dog-ul\x0b despre\x01 care")]})
+    write_excel(BrandReport(brand="Fornetti", locations=[r]), tmp_path / "r.xlsx")
+    assert (tmp_path / "r.xlsx").exists()

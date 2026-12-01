@@ -864,6 +864,24 @@ def _guard(res, max_reviews):
     return res
 
 
+_CHAT_TEXT = re.compile(r"Съобщението (не е възстановено|е изпратено)|Message (not restored|sent)\b", re.I)
+
+
+def _drop_chat_units(reviews):
+    """Never save the account's own Messenger chat previews as reviews (Wagamama UK / Five Guys UK: the docked chat
+    units were read as reviews, with no reviewer, verdict or link). A review with none of those three is dropped too."""
+    keep = []
+    for r in reviews or []:
+        if not isinstance(r, dict):
+            continue
+        if _CHAT_TEXT.search(str(r.get("text") or "")[:400]):
+            continue
+        if not r.get("reviewer") and not r.get("permalink") and r.get("recommends") is None:
+            continue
+        keep.append(r)
+    return keep
+
+
 def fb_save_result(location, result, notes="", folder="results"):
     """Save one finished location (call it for EVERY location, also for no_reviews / errors)."""
     loc = dict(location if isinstance(location, dict) else {"url": str(location)})
@@ -896,7 +914,7 @@ def fb_save_result(location, result, notes="", folder="results"):
             loc[k] = v
     _fill_country(loc)
     out = {"location": {**loc, "url": url}, "status": result.get("status", "unknown"),
-           "reviews_url": result.get("reviews_url"), "reviews": result.get("reviews", []),
+           "reviews_url": result.get("reviews_url"), "reviews": _drop_chat_units(result.get("reviews", [])),
            "review_total": (result.get("diagnostics") or {}).get("review_total"),
            "notes": "; ".join(x for x in (result.get("notes", ""), notes) if x)}
     rp = result.get("recommend_pct")

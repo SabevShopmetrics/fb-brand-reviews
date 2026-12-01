@@ -1151,3 +1151,18 @@ def test_a_suspect_brand_page_is_reported_as_partial_not_error(tmp_path):
         "reviews": [{"reviewer": "A", "text": "ok", "recommends": True}]}))
     (r,) = load_results(tmp_path, "brand")
     assert r.status == "partial" and "health failed" in (r.notes or "")
+
+
+def test_messenger_chat_previews_are_never_saved_as_reviews(tmp_path):
+    m, _ = load_helpers(tmp_path)
+    loc = {"name": "Wagamama Wandsworth", "url": "https://www.facebook.com/wagamamawandsworth"}
+    res = {"status": "ok", "reviews": [
+        {"reviewer": "Ann", "recommends": True, "text": "Great ramen"},
+        {"reviewer": None, "recommends": None, "permalink": None, "text": "Съобщението не е възстановено\nEnter, Съобщението е изпратено"},
+        {"reviewer": None, "recommends": None, "permalink": None, "text": "Message sent"},
+        {"reviewer": None, "recommends": None, "permalink": None, "text": ""},
+    ]}
+    m.fb_save_result(loc, res)
+    saved = json.loads((m._WS / "results" / "wagamamawandsworth.json").read_text())
+    assert [r["reviewer"] for r in saved["reviews"]] == ["Ann"]
+    assert "Съобщението" not in json.dumps(saved, ensure_ascii=False)

@@ -46,11 +46,22 @@ window.__fbx = (function () {
 
   function isCommentEl(a) { return F.re.COMMENT_LABEL.test((a.getAttribute('aria-label') || '').trim()); }
 
-  // Top-level review containers.
+  // Never the account's own panels: the docked Messenger chats ("Съобщението е изпратено ... от Todor") have
+  // [aria-posinset] / [role=article] units too and were read as reviews (Wagamama UK) — private messages, not data.
+  var CHAT = '[role="complementary"], [role="navigation"], [role="banner"], [aria-label*="Messenger" i], ' +
+             '[aria-label*="Чат" i], [aria-label*="Chat" i], [data-testid*="mwchat" i]';   // not .__fb-dark-mode: dark theme puts it on <html>
+  var CHAT_TEXT = /Съобщението (не е възстановено|е изпратено)|Message (not restored|sent)\b/i;
+  function notChat(u) { return !(u.closest && u.closest(CHAT)) && !CHAT_TEXT.test((u.innerText || '').slice(0, 300)); }
+
+  // Top-level review containers: inside the Page's [role=main] when it has them, never in the chat panels.
   function posts() {
-    var units = Array.prototype.slice.call(document.querySelectorAll(F.sel.unit));
-    if (units.length) return units;
-    var arts = Array.prototype.slice.call(document.querySelectorAll(F.sel.article));
+    var roots = [document.querySelector('[role="main"]'), document];
+    for (var r = 0; r < roots.length; r++) {
+      if (!roots[r]) continue;
+      var units = Array.prototype.slice.call(roots[r].querySelectorAll(F.sel.unit)).filter(notChat);
+      if (units.length) return units;
+    }
+    var arts = Array.prototype.slice.call(document.querySelectorAll(F.sel.article)).filter(notChat);
     return arts.filter(function (a) {
       return !F.isCommentEl(a) && !(a.parentElement && a.parentElement.closest('[role="article"]'));
     });

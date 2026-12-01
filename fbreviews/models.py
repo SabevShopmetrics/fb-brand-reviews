@@ -2,13 +2,22 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 ReplyType = Literal["generated", "manual", "uncertain", "not_page_reply"]
 LocationStatus = Literal["ok", "partial", "summary_only", "no_own_page", "no_reviews", "reviews_disabled", "login_required", "blocked", "not_found", "error"]
+
+
+# a post's timestamp tooltip ("Петък, 9 октомври 2026 г. в 2:29") read as the Page's address
+_POST_DATE = re.compile(
+    r"^(понеделник|вторник|сряда|четвъртък|петък|събота|неделя|monday|tuesday|wednesday|thursday|friday|saturday|sunday),"
+    r"|\d{4}\s*г\.\s*в\s*\d{1,2}:\d{2}"
+    r"|\b\d{4}\s+at\s+\d{1,2}:\d{2}",
+    re.I)
 
 
 def now_iso() -> str:
@@ -43,6 +52,11 @@ class LocationPage(BaseModel):
     intro_locations: list[dict] = Field(default_factory=list)  # stores listed in the Page intro: {address, phone}
     rating_text: str | None = Field(default=None, description="e.g. '4.3 (120 reviews)' or '87% recommend' if shown")
     source: str | None = Field(default=None, description="Where it was found: locations_tab | search | map | other")
+
+    @field_validator("address")
+    @classmethod
+    def _not_a_post_date(cls, v: str | None) -> str | None:
+        return None if v and _POST_DATE.search(v) else v
 
 
 class DiscoveryReport(BaseModel):

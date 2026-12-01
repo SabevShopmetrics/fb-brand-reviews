@@ -599,7 +599,8 @@ window.__fbx = (function () {
       if (!phone && /^[+0(][\d\s()\-]{6,}$/.test(l)) { phone = l; continue; }
       if (!website && /^(https?:\/\/)?[a-z0-9\-]+(\.[a-z0-9\-]+)+(\/\S*)?$/i.test(l) && !/facebook\.com/i.test(l)) { website = l; continue; }
       if (!hours && /^(open now|closed now|отворено|затворено|always open|винаги отворено|opens|отваря|temporarily closed|временно затворено)/i.test(l)) { hours = l; continue; }
-      if (!address && /,/.test(l) && !/%|followers|последовател|\(/i.test(l) && l.length < 160 && !/[.!?]$/.test(l)) {
+      if (!address && /,/.test(l) && !/%|followers|последовател|\(/i.test(l) && l.length < 160 && !/[.!?]$/.test(l)
+          && !/^(понеделник|вторник|сряда|четвъртък|петък|събота|неделя|monday|tuesday|wednesday|thursday|friday|saturday|sunday),|\d{4}\s*г\.\s*в\s*\d{1,2}:\d{2}|\b\d{4}\s+at\s+\d{1,2}:\d{2}/i.test(l)) {
         address = l.replace(/,\s*,/g, ',');
       }
     }

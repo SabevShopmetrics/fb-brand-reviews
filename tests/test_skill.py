@@ -1166,3 +1166,13 @@ def test_messenger_chat_previews_are_never_saved_as_reviews(tmp_path):
     saved = json.loads((m._WS / "results" / "wagamamawandsworth.json").read_text())
     assert [r["reviewer"] for r in saved["reviews"]] == ["Ann"]
     assert "Съобщението" not in json.dumps(saved, ensure_ascii=False)
+
+
+def test_a_post_date_is_never_kept_as_the_page_address():
+    from fbreviews.models import LocationPage
+    for d in ("Понеделник, 12 декември 2022 г. в 20:33", "Петък, 9 октомври 2026 г. в 2:29",
+              "Monday, 12 December 2022 at 20:33", "December 12, 2022 at 8:33 PM"):
+        assert LocationPage(name="x", url="https://www.facebook.com/x", address=d).address is None, d
+    real = "ул. „Витошка“ 12, София, България"
+    assert LocationPage(name="x", url="https://www.facebook.com/x", address=real).address == real
+    assert LocationPage(name="x", url="https://www.facebook.com/x", address="1 Sunday Street, London").address

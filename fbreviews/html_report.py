@@ -13,6 +13,8 @@ import json
 import re
 from pathlib import Path
 
+from .layout import find_runs
+
 TEMPLATE = (Path(__file__).with_name("report_template.html")).read_text(encoding="utf-8")
 
 
@@ -39,7 +41,8 @@ def _count(data: dict) -> tuple[int, int]:
 def collect_runs(out_dir: Path) -> list[dict]:
     """One dataset per brand: its latest run with reviews (else the latest with any Page), newest brand first."""
     groups: dict[str, list[tuple[str, Path, dict, int, int]]] = {}
-    for f in sorted(Path(out_dir).glob("*/report.json")):
+    out = Path(out_dir)
+    for f in sorted(r / "report.json" for r in find_runs(out) if (r / "report.json").exists()):
         m = _RUN.match(f.parent.name)
         if not m:
             continue
@@ -56,9 +59,9 @@ def collect_runs(out_dir: Path) -> list[dict]:
         if not pick:
             continue
         sets.append({
-            "key": key, "run": pick[1].name, "data": pick[2],
+            "key": key, "run": pick[1].name, "path": pick[1].relative_to(out).as_posix(), "data": pick[2],
             "runs": [{"run": r[1].name, "reviews": r[3],
-                      "href": f"{r[1].name}/report.html" if (r[1] / "report.html").exists() else None}
+                      "href": f"{r[1].relative_to(out).as_posix()}/report.html" if (r[1] / "report.html").exists() else None}
                      for r in runs if r[3] or r[4]],
         })
     sets.sort(key=lambda s: s["data"].get("generated_at") or "", reverse=True)

@@ -45,9 +45,10 @@ while true; do
 import sys, time
 from pathlib import Path
 from fbreviews.fburl import slug
+from fbreviews.layout import find_runs
 from fbreviews.pipeline import unfinished_run
 b = sys.argv[1]
-runs = sorted(Path("output").glob(f"{slug(b)}_*/report.json"), key=lambda f: f.parent.name, reverse=True)
+runs = [d / "report.json" for d in find_runs(Path("output"), f"{slug(b)}_*") if (d / "report.json").exists()]
 print("yes" if runs and time.time() - runs[0].stat().st_mtime < 3 * 86400 and not unfinished_run(Path("output"), b) else "")
 PY
 )

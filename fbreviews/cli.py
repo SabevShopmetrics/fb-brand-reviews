@@ -2,7 +2,7 @@
 
   python -m fbreviews check                       # OpenWork browser + our model reachable?
   python -m fbreviews scrape "Zara"               # all locations (up to --max-locations)
-  python -m fbreviews scrape "Zara" --resume output/zara_20261124-150000
+  python -m fbreviews scrape "Zara" --resume output/international/zara_20261124-150000
   python -m fbreviews finalize output/zara_...    # re-run classification + report only
 """
 
@@ -140,7 +140,7 @@ def main(argv: list[str] | None = None) -> int:
             if a.brand and _slug(a.brand) not in (st["key"], _slug(d.get("brand", ""))) and \
                     a.brand.lower() not in (d.get("brand") or "").lower():
                 continue
-            run = (a.out / st["run"]).resolve()
+            run = (a.out / st["path"]).resolve()
             pages = (d.get("brand_sections") or []) + (d.get("locations") or [])
             rows.append({"brand": d.get("brand"), "updated": d.get("generated_at"), "run": str(run),
                          "report_json": str(run / "report.json"), "report_html": str(run / "report.html"),
@@ -157,6 +157,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     from . import pipeline
+    from .layout import output_root
 
     if a.cmd == "scrape":
         if not a.brand and not a.resume:
@@ -175,7 +176,7 @@ def main(argv: list[str] | None = None) -> int:
             locations_file=a.locations_file, hint=a.hint, use_llm_classifier=not a.no_llm_classifier, lite=a.lite, hidden=a.hidden, country=a.country, posts=not a.no_posts,
         ))
         print(f"\nОтчет: {run_dir / 'report.json'}\nExcel: {run_dir / 'report.xlsx'}\nHTML:  {run_dir / 'report.html'}"
-              f"\nТабло: {run_dir.parent / 'index.html'}  (всички брандове досега, с табове)")
+              f"\nТабло: {output_root(run_dir) / 'index.html'}  (всички брандове досега, с табове)")
         return 0
 
     if a.cmd == "finalize":
@@ -186,7 +187,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         report = asyncio.run(pipeline.finalize(a.run_dir, brand, s, use_llm=not a.no_llm_classifier))
         print(json.dumps(report.summary, ensure_ascii=False, indent=2))
-        print(f"Табло (всички брандове): {(a.run_dir.parent / 'index.html').resolve()}")
+        print(f"Табло (всички брандове): {(output_root(a.run_dir) / 'index.html').resolve()}")
         return 0
     return 2
 

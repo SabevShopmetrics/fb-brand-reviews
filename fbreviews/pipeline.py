@@ -1,7 +1,7 @@
 """Brand → one agent with the Facebook skill → classification → one report.
 
 Run folder (resumable):
-  output/<brand>_<timestamp>/
+  output/<country>/<brand>_<timestamp>/   (older runs: output/<brand>_<timestamp>/)
     workspace/                  the agent's working dir
       locations.json            locations the agent found
       results/<slug>.json       one finished location each (reviews + replies + status)
@@ -20,6 +20,7 @@ import logging
 from datetime import datetime
 from pathlib import Path
 
+from .layout import country_folder, find_runs, output_root
 from .cdp_bridge import BridgeThread, facebook_logged_in
 from .classify import classify_replies
 from .config import Settings
@@ -35,8 +36,9 @@ STOP_STATES = ("login_required", "blocked", "cap_reached")
 UNLIMITED = 100000  # "all": no cap on locations or reviews
 
 
-def new_run_dir(out_dir: Path, brand: str) -> Path:
-    d = out_dir / f"{slug(brand)}_{datetime.now():%Y%m%d-%H%M%S}"
+def new_run_dir(out_dir: Path, brand: str, country: str | None = None) -> Path:
+    """output/<country>/<brand-slug>_<timestamp>/ (country: the run's scope; whole world -> international)."""
+    d = Path(out_dir) / country_folder(country) / f"{slug(brand)}_{datetime.now():%Y%m%d-%H%M%S}"
     (d / "workspace" / "results").mkdir(parents=True, exist_ok=True)
     return d
 
@@ -229,8 +231,7 @@ def unfinished_run(out_dir: Path, brand: str, max_age_days: float = 7) -> Path |
     (unless the run was lite / without posts), or no report yet. None = start a new run."""
     import time as _t
 
-    runs = sorted((d for d in Path(out_dir).glob(f"{slug(brand)}_*") if d.is_dir() and (d / "meta.json").exists()),
-                  key=lambda d: d.name, reverse=True)
+    runs = [d for d in find_runs(out_dir, f"{slug(brand)}_*") if (d / "meta.json").exists()]
     if not runs:
         return None
     d = runs[0]
@@ -523,7 +524,7 @@ async def finalize(run_dir: Path, brand: str, s: Settings, use_llm: bool = True,
     try:  # output/index.html — every brand so far, one tab each; never let it break the run
         from .html_report import write_index
 
-        write_index(run_dir.parent)
+        write_index(output_root(run_dir))
     except Exception as e:  # noqa: BLE001
         logger.warning("dashboard not rebuilt: %s", e)
     _mark_final(run_dir, not interim)
@@ -647,7 +648,11 @@ async def run(
     if not (lite and hidden) and not s.openwork_cdp_url:
         raise SystemExit("Не намирам браузъра на OpenWork. Пуснат ли е OpenWork? Или задайте OPENWORK_CDP_URL.")
 
-    run_dir = resume or new_run_dir(out_dir, brand)
+    if not resume:  # the run's country decides its folder: output/<country>/<brand>_<ts>/
+        first = country or s.country
+        if str(first or "all").lower() in ("all", "world", "всички") and country_from_brand(brand):
+            first = country_from_brand(brand)
+    run_dir = resume or new_run_dir(out_dir, brand, first)
     ws = run_dir / "workspace"
     (ws / "results").mkdir(parents=True, exist_ok=True)
     stop_file = ws / "STOP"

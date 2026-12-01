@@ -19,7 +19,8 @@ fi
 ts=$(date +%Y%m%d-%H%M%S)
 log="$(pwd)/output/runs/$ts.log"
 if [ "$1" = "--resume" ]; then
-  last=$(ls -1td output/*_*/ 2>/dev/null | grep -v '/runs/' | head -1)
+  # either layout: output/<country>/<brand>_<ts>/ or the older output/<brand>_<ts>/
+  last=$(ls -1td output/*_*/(N) output/*/*_*/(N) 2>/dev/null | grep -v '/runs/' | grep -E '_[0-9]{8}-[0-9]{6}/$' | head -1)
   [ -n "$last" ] || { echo "NOTHING_TO_RESUME"; exit 3; }
   args=(scrape --resume "$last")
 else

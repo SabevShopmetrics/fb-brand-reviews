@@ -423,6 +423,26 @@ def drop_minor_brand_pages(brand_results: list[LocationResult], ws: Path, progre
     return keep
 
 
+def drop_dead_brand_pages(brand_results: list[LocationResult], progress=print) -> list[LocationResult]:
+    """A brand Page with nothing at all read from it (no followers, category, rating, reviews or posts) is a URL
+    the agent guessed that Facebook does not show (PAUL Bakery UK: facebook.com/paulbakeryuk, "This content isn't
+    available") — it is not a section of the report."""
+    def empty(r: LocationResult) -> bool:
+        p = r.location
+        return not (r.reviews or r.posts or r.review_total or r.recommend_pct or p.followers or p.likes
+                    or p.category or p.page_id or p.rating_text or p.address or p.phone or p.website)
+    keep = [r for r in brand_results if not empty(r)]
+    for r in brand_results:
+        if r not in keep:
+            progress(f"Страницата {r.location.url} не показва нищо (няма я във Facebook) — не е страница на бранда")
+    return keep
+
+
+def brand_page_urls(urls) -> set[str]:
+    """Only real Page links: "https://www.facebook.com/x (unverified — page not available)" is the agent's note."""
+    return {u.strip() for u in urls or [] if isinstance(u, str) and " " not in u.strip() and normalize_page_url(u)}
+
+
 def dedupe_pages(brand_results: list[LocationResult], results: list[LocationResult]) -> list[LocationResult]:
     """One Facebook Page = one set of reviews. A store without a Page of its own (the agent gave it the brand Page's
     URL, or another store's) is kept as "no_own_page" with no reviews, so nothing is counted twice; a "location"
@@ -515,7 +535,7 @@ def write_country_reports(report: BrandReport, run_dir: Path) -> list[Path]:
 async def finalize(run_dir: Path, brand: str, s: Settings, use_llm: bool = True, interim: bool = False) -> BrandReport:
     _mark_final(run_dir, False)  # until this report is written, the run is not finished (a hang here must be resumed)
     loaded = load_results(run_dir, "brand")
-    brand_results = drop_minor_brand_pages(loaded, run_dir / "workspace")
+    brand_results = drop_dead_brand_pages(drop_minor_brand_pages(loaded, run_dir / "workspace"))
     left_out = {normalize_page_url(r.location.url) or r.location.url for r in loaded if r not in brand_results}
     results = dedupe_pages(brand_results, load_results(run_dir))
     both = drop_reposts(brand_results, results)
@@ -538,7 +558,7 @@ async def finalize(run_dir: Path, brand: str, s: Settings, use_llm: bool = True,
     brand_urls = [r.location.url for r in brand_results]
     report = BrandReport(brand=brand, model=s.llm_model, locations=results, brand_sections=brand_results,
                          classification_method=method, insights=insights,
-                         brand_pages=sorted({u for u in meta.get("brand_pages", [])
+                         brand_pages=sorted({u for u in brand_page_urls(meta.get("brand_pages", []))
                                              if (normalize_page_url(u) or u) not in left_out} | set(brand_urls)))
     report.summary = summarize(report)
     write_json(report, run_dir / "report.json")

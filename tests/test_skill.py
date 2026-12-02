@@ -1294,3 +1294,21 @@ def test_the_queue_waits_on_the_daily_cap_instead_of_stopping_for_good():
 def test_the_extractor_knows_a_stuck_feed():
     js = (Path(__file__).resolve().parents[1] / "fbreviews" / "js" / "fb_extract.js").read_text()
     assert "stuck ? 'throttled' : 'no_more'" in js and "taking longer than expected" in js
+
+
+def test_a_guessed_brand_page_facebook_does_not_show_is_left_out_of_the_report():
+    from fbreviews.models import LocationPage, LocationResult, Post
+    from fbreviews.pipeline import brand_page_urls, drop_dead_brand_pages
+    # PAUL Bakery UK: the agent guessed facebook.com/paulbakeryuk, which shows "This content isn't available"
+    dead = LocationResult(location=LocationPage(name="PAUL Bakery UK (URL not verified)",
+                                                url="https://www.facebook.com/paulbakeryuk", source="brand_page"),
+                          status="summary_only", is_brand=True, posts_collected=True)
+    real = LocationResult(location=LocationPage(name="Shake Shack UK", url="https://www.facebook.com/shakeshackUK",
+                                                followers="40K"), status="summary_only", is_brand=True)
+    quiet = LocationResult(location=LocationPage(name="X", url="https://www.facebook.com/x"), status="summary_only",
+                           is_brand=True, posts=[Post(text="hi")], posts_collected=True)
+    assert drop_dead_brand_pages([dead, real, quiet], progress=lambda *_: None) == [real, quiet]
+    # a note the agent wrote after the URL is not a link
+    assert brand_page_urls(["https://www.facebook.com/paulbakeryuk (unverified — page not available)",
+                            "https://www.facebook.com/shakeshackUK", "not a url"]) == {
+        "https://www.facebook.com/shakeshackUK"}

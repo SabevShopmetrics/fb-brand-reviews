@@ -1312,3 +1312,21 @@ def test_a_guessed_brand_page_facebook_does_not_show_is_left_out_of_the_report()
     assert brand_page_urls(["https://www.facebook.com/paulbakeryuk (unverified — page not available)",
                             "https://www.facebook.com/shakeshackUK", "not a url"]) == {
         "https://www.facebook.com/shakeshackUK"}
+
+
+def test_a_country_page_is_never_measured_against_another_countrys_page(tmp_path):
+    from fbreviews.models import LocationPage, LocationResult
+    from fbreviews.pipeline import drop_minor_brand_pages
+    # Costa Coffee (all countries): the stores showed Costa Coffee UAE (142K, no scope); Costa Coffee Greece (3.8K)
+    # is Greece's own Page, not a fan Page of the UAE one
+    ws = tmp_path / "workspace"
+    ws.mkdir()
+    (ws / "brand_pages.json").write_text(json.dumps([
+        {"name": "Costa Coffee Greece", "url": "https://www.facebook.com/costagreece", "scope": "Greece"},
+        {"name": "Costa Coffee UAE", "url": "https://www.facebook.com/costauae", "scope": None, "found_by": "store_pages"},
+    ]))
+    uae = LocationResult(location=LocationPage(name="UAE", url="https://www.facebook.com/costauae", followers="142K"),
+                         status="summary_only", is_brand=True)
+    gr = LocationResult(location=LocationPage(name="GR", url="https://www.facebook.com/costagreece", country="Greece",
+                                              followers="3,8\xa0хил."), status="summary_only", is_brand=True)
+    assert drop_minor_brand_pages([gr, uae], ws, progress=lambda *_: None) == [gr, uae]

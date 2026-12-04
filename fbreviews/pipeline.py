@@ -414,7 +414,8 @@ def drop_minor_brand_pages(brand_results: list[LocationResult], ws: Path, progre
             top[key] = max(top.get(key, 0), f)
     keep = []
     for r in brand_results:
-        f, best = _followers(r.location.followers), top.get(r.location.country) or top.get(None)
+        # only a Page of the same country: Costa Coffee Greece is not a fan Page of Costa Coffee UAE
+        f, best = _followers(r.location.followers), top.get(r.location.country)
         if slug_of(r) not in proven and f is not None and best and f < best * MINOR_BRAND_PAGE_RATIO:
             progress(f"Страницата {r.location.name} ({r.location.followers} последователи) е малка спрямо "
                      f"страницата, която показват магазините ({best}) — не е официалната, изключвам я")

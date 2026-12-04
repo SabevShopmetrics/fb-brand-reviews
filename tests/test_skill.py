@@ -1330,3 +1330,22 @@ def test_a_country_page_is_never_measured_against_another_countrys_page(tmp_path
     gr = LocationResult(location=LocationPage(name="GR", url="https://www.facebook.com/costagreece", country="Greece",
                                               followers="3,8\xa0хил."), status="summary_only", is_brand=True)
     assert drop_minor_brand_pages([gr, uae], ws, progress=lambda *_: None) == [gr, uae]
+
+
+def test_the_post_analysis_cache_is_saved_while_the_model_still_works(tmp_path, monkeypatch):
+    import asyncio
+    from fbreviews import insights
+    from fbreviews.models import LocationPage, LocationResult, Post
+    cache = tmp_path / "posts_cache.json"
+    seen = []
+
+    async def slow(system, payload, llm):
+        seen.append(cache.exists())  # the 2nd batch must find the 1st one already on disk
+        return {"items": [{"id": x["id"], "topic": "promo"} for x in payload["items"]]}
+
+    monkeypatch.setattr(insights, "_llm_json", slow)
+    monkeypatch.setattr(insights, "CACHE_SAVE_EVERY", 0)
+    r = LocationResult(location=LocationPage(name="x", url="https://www.facebook.com/x"), status="ok",
+                       posts=[Post(text=f"post {i}") for i in range(3)])
+    asyncio.run(insights.analyze_posts([r], llm={"model": "m"}, cache_path=cache, batch_size=1, concurrency=1))
+    assert seen[0] is False and seen[-1] is True

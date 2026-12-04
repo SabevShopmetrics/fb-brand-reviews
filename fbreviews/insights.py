@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import time
 import logging
 import re
 from datetime import datetime, timedelta, timezone
@@ -120,6 +121,7 @@ async def analyze_reviews(results: list[LocationResult], *, llm: dict | None = N
             cache[k] = {**heuristic(rv), "by": "heuristic"}
     if todo:
         sem = asyncio.Semaphore(concurrency)
+        save = _save_cache_every(cache, cache_path)
 
         async def run(chunk):
             payload = [{"id": i, "recommends": rv.recommends, "tags": rv.tags, "text": (rv.text or "")[:1500]}
@@ -128,6 +130,7 @@ async def analyze_reviews(results: list[LocationResult], *, llm: dict | None = N
                 got = await _llm_batch(payload, **llm)
             for i, (k, rv) in enumerate(chunk):
                 cache[k] = {**_clean(got[i], rv), "by": "model"} if i in got else {**heuristic(rv), "by": "heuristic"}
+            save()
 
         await asyncio.gather(*(run(todo[j:j + batch_size]) for j in range(0, len(todo), batch_size)))
     for rv in reviews:
@@ -335,6 +338,21 @@ async def _llm_json(system: str, payload: dict, llm: dict) -> dict:
     return {}
 
 
+CACHE_SAVE_EVERY = 60.0  # seconds
+
+
+def _save_cache_every(cache: dict, path: Path | None, every: float | None = None):
+    """A save function for a long analysis: writes the cache at most once a minute, so a run that dies after hours of
+    model calls (Costa Coffee: 15K comments, 22K posts) keeps what it already paid for."""
+    last = [time.monotonic()]
+
+    def save(force: bool = False) -> None:
+        if path and (force or time.monotonic() - last[0] >= (CACHE_SAVE_EVERY if every is None else every)):
+            path.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+            last[0] = time.monotonic()
+    return save
+
+
 def _load_cache(path: Path | None) -> dict:
     if path and path.exists():
         try:
@@ -366,6 +384,7 @@ async def analyze_posts(results: list[LocationResult], *, llm: dict | None, cach
     comments = [c for p in posts for c in (p.comments_list or [])]
     key = lambda kind, text: kind + ":" + hashlib.sha1((text or "").encode()).hexdigest()[:16]  # noqa: E731
     sem = asyncio.Semaphore(concurrency)
+    save = _save_cache_every(cache, cache_path)
 
     async def run(kind, items, system):
         payload = [{"id": i, "text": (t or "")[:1200]} for i, (_, t) in enumerate(items)]
@@ -375,6 +394,7 @@ async def analyze_posts(results: list[LocationResult], *, llm: dict | None, cach
         for i, (k, _) in enumerate(items):
             if i in by:
                 cache[k] = by[i]
+        save()
 
     todo_p = [(key("p", p.text), p.text) for p in posts if p.text and key("p", p.text) not in cache]
     todo_c = [(key("c", c.text), c.text) for c in comments

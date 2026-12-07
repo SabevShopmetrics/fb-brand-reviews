@@ -327,15 +327,54 @@ def content_todo_pages(ws: Path) -> list[dict]:
     return [v for k, v in _content_pages(ws).items() if k not in have]
 
 
+WINDOW_DAYS = 365   # only the last year matters: older posts are not scrolled to, opened or reported
+
+
+def window_since(today=None) -> str:
+    from datetime import date, timedelta
+    return ((today or date.today()) - timedelta(days=WINDOW_DAYS)).isoformat()
+
+
+def _post_date_iso(s) -> str | None:
+    from .insights import MONTHS
+    s = str(s or "").lower()
+    m = re.search(r"(\d{1,2})\s+([a-zа-я]+)\s*,?\s*(\d{4})", s)
+    if m and m.group(2) in MONTHS:
+        return f"{m.group(3)}-{MONTHS[m.group(2)]:02d}-{int(m.group(1)):02d}"
+    m = re.search(r"([a-z]+)\s+(\d{1,2}),?\s*(\d{4})", s)
+    if m and m.group(1) in MONTHS:
+        return f"{m.group(3)}-{MONTHS[m.group(1)]:02d}-{int(m.group(2)):02d}"
+    return None
+
+
+def apply_window(results: list[LocationResult], today=None) -> int:
+    """Only the last year in the report: posts and reviews with a date older than WINDOW_DAYS are left out (an item
+    without a readable date stays). Returns how many were left out."""
+    from datetime import date as _date, datetime as _dt, timezone as _tz
+    from .insights import review_date
+
+    since = window_since(today)
+    ref = _dt.combine(today or _date.today(), _dt.min.time(), tzinfo=_tz.utc)
+    gone = 0
+    for r in results:
+        keep_p = [p for p in r.posts if not ((d := _post_date_iso(p.date_full)) and d < since)]
+        keep_r = [rv for rv in r.reviews if not ((d := review_date(rv, ref)) and d.date().isoformat() < since)]
+        gone += len(r.posts) - len(keep_p) + len(r.reviews) - len(keep_r)
+        r.posts, r.reviews = keep_p, keep_r
+    return gone
+
+
 def content_todo(ws: Path) -> dict:
-    """Phase 3 / 4 work left: saved Pages without a posts file, posts with comments not read yet."""
+    """Phase 3 / 4 work left: saved Pages without a posts file, posts with comments not read yet (the last year)."""
+    since = window_since()
     pages = set(_content_pages(ws))
     have = {f.stem for f in (ws / "posts").glob("*.json")} if (ws / "posts").exists() else set()
     unread, read = set(), set()  # by post: a post shown on several Pages is read once
     for f in (ws / "posts").glob("*.json") if (ws / "posts").exists() else []:
         try:
             for p in json.loads(f.read_text()).get("posts", []):
-                if (p.get("comments") or 0) > 0 and p.get("permalink"):
+                d = _post_date_iso(p.get("date_full"))
+                if (p.get("comments") or 0) > 0 and p.get("permalink") and not (d and d < since):
                     (unread if p.get("comments_list") is None else read).add(post_key(p["permalink"]))
         except (OSError, ValueError, AttributeError):
             continue
@@ -540,6 +579,12 @@ async def finalize(run_dir: Path, brand: str, s: Settings, use_llm: bool = True,
     brand_results = drop_dead_brand_pages(drop_minor_brand_pages(loaded, run_dir / "workspace"))
     left_out = {normalize_page_url(r.location.url) or r.location.url for r in loaded if r not in brand_results}
     results = dedupe_pages(brand_results, load_results(run_dir))
+    apply_window(brand_results + results)
+    from .media import attach as attach_photos
+
+    if use_llm and not interim:
+        await describe_photos(run_dir, brand, s, progress=lambda *_: None)
+    attach_photos(brand_results + results, run_dir)
     both = drop_reposts(brand_results, results)
     brand_results, results = both[:len(brand_results)], both[len(brand_results):]
     llm = None
@@ -669,6 +714,22 @@ async def pace_pause(pace_file: Path | None, progress, *, sleep=asyncio.sleep, c
     return "go"
 
 
+def vision_llm(s: Settings) -> dict | None:
+    if not (s.llm_vision and s.llm_base_url and s.llm_model):
+        return None
+    return {"base_url": s.llm_base_url, "api_key": s.llm_api_key, "model": s.llm_model}
+
+
+async def describe_photos(run_dir: Path, brand: str, s: Settings, progress=print) -> None:
+    """The model describes the new photos of posts and comments (no Facebook page loads); never breaks the run."""
+    from .media import describe_new
+
+    try:
+        await describe_new(run_dir, brand, vision_llm(s), progress=progress)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("photo descriptions failed: %s", e)
+
+
 async def _content_rounds(run_dir, brand, s, llm, browser, ws, config, country, progress) -> None:
     """Phase 3 / 4 after every location's reviews: the posts of each saved Page, then the comments under them.
     Separate agent rounds with their own short task, so a long content phase never delays the reviews."""
@@ -694,6 +755,7 @@ async def _content_rounds(run_dir, brand, s, llm, browser, ws, config, country, 
             tail_stop.set()
             await tail
         after = progress_of(run_dir)
+        await describe_photos(run_dir, brand, s, progress)   # while the photo links are fresh
         try:
             await finalize(run_dir, brand, s, use_llm=False, interim=True)
             progress(f"   междинен отчет: {run_dir / 'report.html'}")
@@ -809,7 +871,8 @@ async def run(
               "scroll_max_s": s.location_max_s,
               "max_reviews": max_reviews, "max_locations": max_locations, "lite": lite,
               "posts": posts, "post_comments": posts, "country": country,
-              "account_pace_file": str((output_root(run_dir) / account_pace.FILE_NAME).resolve())}
+              "account_pace_file": str((output_root(run_dir) / account_pace.FILE_NAME).resolve()),
+              "posts_since": window_since()}
     if not locations_given and str(country or "all").lower() not in ("all", "world", "всички") \
             and (ws / "locations.json").exists():   # a resumed run drops stores it took from another country
         locs = json.loads((ws / "locations.json").read_text())

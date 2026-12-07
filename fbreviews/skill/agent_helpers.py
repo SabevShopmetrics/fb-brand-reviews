@@ -1717,8 +1717,8 @@ def _comment_groups():
     for f in sorted((_WS / "posts").glob("*.json")) if (_WS / "posts").exists() else []:
         data = _read(f"posts/{f.name}", {}) or {}
         for i, p in enumerate(data.get("posts", [])):
-            if not ((p.get("comments") or 0) > 0 and p.get("permalink")):
-                continue
+            if not ((p.get("comments") or 0) > 0 and p.get("permalink")) or _older_than_since(p.get("date_full")):
+                continue   # (posts older than the last year, saved by an earlier run: not opened)
             k = _post_key(p["permalink"])
             if p.get("comments_list") is not None:
                 read.setdefault(k, p)
@@ -1785,6 +1785,29 @@ def _only_mirrors(posts, elsewhere):
         sum(_post_key(p["permalink"]) in elsewhere for p in tail) >= MIRROR_SHARE * len(tail)
 
 
+_MONTHS = {m: i for i, m in enumerate(["януари", "февруари", "март", "април", "май", "юни", "юли", "август",
+                                        "септември", "октомври", "ноември", "декември"], 1)}
+_MONTHS.update({m: i for i, m in enumerate(["january", "february", "march", "april", "may", "june", "july", "august",
+                                            "september", "october", "november", "december"], 1)})
+
+
+def _date_iso(s):
+    """'Петък, 9 октомври 2026 г. в 2:29' / 'Friday, October 9, 2026' -> '2026-10-09'; None if there is no full date."""
+    s = str(s or "").lower()
+    m = re.search(r"(\d{1,2})\s+([a-zа-я]+)\s*,?\s*(\d{4})", s)
+    if m and m.group(2) in _MONTHS:
+        return f"{m.group(3)}-{_MONTHS[m.group(2)]:02d}-{int(m.group(1)):02d}"
+    m = re.search(r"([a-z]+)\s+(\d{1,2}),?\s*(\d{4})", s)
+    if m and m.group(1) in _MONTHS:
+        return f"{m.group(3)}-{_MONTHS[m.group(1)]:02d}-{int(m.group(2)):02d}"
+    return None
+
+
+def _older_than_since(date_full):
+    d = _date_iso(date_full)
+    return bool(POSTS_SINCE and d and d < POSTS_SINCE)
+
+
 def fb_extract_posts(url, name=None):
     """Phase 3. All posts of one Page (its timeline): date, text, type (photo / album / video / reel / link / text),
     photos, reactions, comments, shares, views, permalink → posts/<slug>.json. Paced like everything else; returns
@@ -1834,6 +1857,10 @@ def fb_extract_posts(url, name=None):
         return {"status": "cap_reached", "posts": 0, "reason": "Facebook throttled the feed"}
     got = _safe_posts()
     posts = got if len(got) >= len(posts) else posts
+    older = [p for p in posts if _older_than_since(p.get("date_full"))]
+    if older:   # the last scroll step passes the cut-off by a few posts: only the last year is kept
+        posts = [p for p in posts if p not in older]
+        _say(f"  {len(older)} поста са по-стари от {POSTS_SINCE} — не ги пазя")
     pid = None
     try:
         pid = _run("__fbx.pageId()")

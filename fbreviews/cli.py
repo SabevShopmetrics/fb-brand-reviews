@@ -115,9 +115,9 @@ def main(argv: list[str] | None = None) -> int:
     db.add_argument("--out", type=Path, default=Path("output"))
 
     pc = sub.add_parser("pace", help="темпото на акаунта: show | wait | release [--now] | hold <kind>")
-    pc.add_argument("action", nargs="?", default="show", choices=("show", "wait", "release", "hold"))
+    pc.add_argument("action", nargs="?", default="show", choices=("show", "wait", "release", "hold", "auto"))
     pc.add_argument("kind", nargs="?", default="restricted", help="за hold: restricted | login | checkpoint")
-    pc.add_argument("--now", action="store_true", help="release без 48-те часа почивка")
+    pc.add_argument("--now", action="store_true", help="release без 24-те часа почивка")
     pc.add_argument("--out", type=Path, default=Path("output"))
 
     a = p.parse_args(argv)
@@ -139,7 +139,21 @@ def main(argv: list[str] | None = None) -> int:
             w = ap.wait_seconds(st, now)
             print(-1 if w is None else w)
             return 0
-        if a.action == "release":
+        if a.action == "auto":   # the queue, while on hold: release once Facebook is logged in again
+            from .cdp_bridge import facebook_logged_in
+            import json as _json
+            import urllib.request as _u
+
+            logged = False
+            try:
+                tabs = _json.load(_u.urlopen(s.openwork_cdp_url.rstrip("/") + "/json", timeout=5))
+                fb = [t for t in tabs if t.get("type") == "page" and "facebook.com" in (t.get("url") or "")]
+                logged = bool(fb) and facebook_logged_in(s.openwork_cdp_url, fb[0].get("id")) is True
+            except Exception:  # noqa: BLE001
+                logged = False
+            if ap.auto_release(st, now, logged):
+                ap.save(path, st)
+        elif a.action == "release":
             ap.release(st, now, rest=not a.now)
             ap.save(path, st)
         elif a.action == "hold":

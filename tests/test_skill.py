@@ -1372,7 +1372,7 @@ def test_page_loads_follow_the_account_wide_pace(tmp_path):
     r = m.fb_open("https://www.facebook.com/x")   # no page load: the account is on a break
     assert r["state"] == "cap_reached" and "почивка" in r["reason"]
     st = ap.load(pace, time.time())
-    ap.record_signal(st, "restricted", time.time())
+    ap.record_signal(st, "checkpoint", time.time())
     ap.save(pace, st)
     r = m.fb_open("https://www.facebook.com/x")   # on hold: the run stops like a Facebook check
     assert r["state"] == "stopped" and (tmp_path / "ws" / "STOP").exists()
@@ -1412,8 +1412,83 @@ def test_a_short_account_pause_is_waited_out_and_a_long_one_ends_the_run(tmp_pat
     assert account_gate(None) is None
 
 
-def test_the_queue_waits_on_the_account_pace_and_stops_on_a_hold():
+def test_the_queue_waits_on_the_account_pace_and_never_ends_on_a_hold():
     q = (Path(__file__).resolve().parents[1] / "scripts" / "queue.sh").read_text()
     assert "00:15" not in q and "fbreviews pace wait" in q
+    assert "exit 2" not in q and "fbreviews pace auto" in q   # a Facebook stop waits for a person, it never ends
     assert q.index("wait_pace\n    wait_ready") > 0          # checked before every start
     assert q.index("Спрях заради Facebook|") < q.index('grep -q "Дневният лимит"')
+
+
+def test_only_the_last_year_of_posts_is_kept_opened_and_reported(tmp_path):
+    from datetime import date
+    from fbreviews.models import LocationPage, LocationResult, Post, Review
+    from fbreviews.pipeline import apply_window, content_todo, window_since
+    assert window_since(date(2026, 12, 7)) == "2025-12-07"
+    ws = tmp_path / "workspace"
+    (ws / "posts").mkdir(parents=True)
+    (ws / "posts" / "x.json").write_text(json.dumps({"url": "https://www.facebook.com/x", "posts": [
+        {"permalink": "https://www.facebook.com/x/posts/1", "date_full": "Петък, 9 октомври 2026 г. в 2:29", "comments": 3},
+        {"permalink": "https://www.facebook.com/x/posts/2", "date_full": "Friday, April 17, 2015 at 7:27 PM", "comments": 9},
+    ]}))
+    assert content_todo(ws)["comments_todo"] == 1             # the 2015 post is never opened
+    r = LocationResult(location=LocationPage(name="x", url="https://www.facebook.com/x"), status="ok",
+                       posts=[Post(date_full="9 октомври 2026 г."), Post(date_full="17 април 2015 г."), Post()],
+                       reviews=[Review(date_full="14 април 2023 г."), Review(date_text="3 д."), Review()])
+    assert apply_window([r], date(2026, 12, 7)) == 2
+    assert [p.date_full for p in r.posts] == ["9 октомври 2026 г.", None]
+    assert len(r.reviews) == 2                                 # a recent one and one without a date
+
+
+def test_the_helpers_drop_posts_older_than_the_cut_off(tmp_path):
+    aw = install_skill(tmp_path, {"posts_since": "2025-12-07"})
+    import os
+    os.environ["BU_STATE_DIR"] = str(tmp_path / ".browser-use")
+    spec = importlib.util.spec_from_file_location("agent_helpers_since", aw / "agent_helpers.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    assert m._older_than_since("Friday, April 17, 2015 at 7:27 PM")
+    assert not m._older_than_since("Петък, 9 октомври 2026 г. в 2:29")
+    assert not m._older_than_since("3 ч.")                    # no full date: kept
+
+
+def test_the_extractor_reads_the_photos_of_posts_and_comments():
+    js = (Path(__file__).resolve().parents[1] / "fbreviews" / "js" / "fb_extract.js").read_text()
+    assert "function contentImages(el)" in js and "images: contentImages(A)" in js and "images: contentImages(a)" in js
+
+
+def test_photos_are_described_and_only_the_brand_ones_are_saved(tmp_path, monkeypatch):
+    import asyncio
+    from fbreviews import media
+    from fbreviews.models import LocationPage, LocationResult, Post
+    run = tmp_path / "run"
+    (run / "workspace" / "posts").mkdir(parents=True)
+    logo, food, gone = ("https://scontent.xx.fbcdn.net/v/logo.jpg?oe=1", "https://scontent.xx.fbcdn.net/v/food.jpg?oe=2",
+                        "https://scontent.xx.fbcdn.net/v/gone.jpg?oe=3")
+    (run / "workspace" / "posts" / "x.json").write_text(json.dumps({"posts": [
+        {"permalink": "p1", "images": [logo, food], "comments_list": [{"text": "", "images": [gone]}]}]}))
+    answers = {b"LOGO": '{"important": true, "kind": "logo", "description": "ново лого на чаша"}',
+               b"FOOD": '{"important": true, "kind": "food", "description": "кафе и кроасан с масло днес"}'}
+    fetched = {logo: b"LOGO", food: b"FOOD", gone: None}
+    sent = []
+
+    async def chat(messages):
+        import base64
+        data = base64.b64decode(messages[1]["content"][1]["image_url"]["url"].split(",", 1)[1])
+        sent.append(data)
+        return answers[b"LOGO" if b"LOGO" in data or data == b"LOGO" else b"FOOD"]
+
+    monkeypatch.setattr(media, "_shrink", lambda d: (d, "image/jpeg"))
+    st = asyncio.run(media.describe_new(run, "Costa", {"model": "m", "base_url": "x"}, fetcher=fetched.get, chat=chat))
+    assert st == {"described": 2, "saved": 1, "unavailable": 1, "left": 0}
+    assert (run / "media" / f"{media.image_key(logo)}.jpg").read_bytes() == b"LOGO"
+    assert not (run / "media" / f"{media.image_key(food)}.jpg").exists()   # food is only described
+    # nothing is sent twice; a new signature of the same photo is the same photo
+    st = asyncio.run(media.describe_new(run, "Costa", {"model": "m", "base_url": "x"}, fetcher=fetched.get, chat=chat))
+    assert st["described"] == 0 and len(sent) == 2
+    assert media.image_key(logo) == media.image_key(logo.replace("oe=1", "oe=9"))
+    r = LocationResult(location=LocationPage(name="x", url="https://www.facebook.com/x"), status="ok",
+                       posts=[Post(images=[logo, food])])
+    media.attach([r], run)
+    assert r.posts[0].images[0]["file"].startswith("media/") and r.posts[0].images[0]["kind"] == "logo"
+    assert r.posts[0].images[1]["description"] == "кафе и кроасан с масло" and "file" not in r.posts[0].images[1]

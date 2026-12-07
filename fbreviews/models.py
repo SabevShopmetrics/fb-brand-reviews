@@ -115,6 +115,18 @@ class Review(BaseModel):
     summary: str | None = None
 
 
+def _images(v):
+    """Photo links from the extractor (strings) or described photos (dicts) → [{url, description, important, kind,
+    file}]: the model's 2-5 words for every photo; file is set only for a photo worth keeping (logo, new location…)."""
+    out = []
+    for x in v or []:
+        if isinstance(x, str) and x:
+            out.append({"url": x})
+        elif isinstance(x, dict) and (x.get("url") or x.get("file")):
+            out.append(x)
+    return out
+
+
 class PostComment(BaseModel):
     author: str | None = None
     text: str = ""
@@ -125,6 +137,12 @@ class PostComment(BaseModel):
     tags_only: bool = False               # only tagged friends / a sticker: reach, not an opinion
     intent: str | None = None             # insights: question | praise | complaint | mention | other
     sentiment: Literal["positive", "neutral", "negative"] | None = None
+    images: list[dict] = Field(default_factory=list)   # photos in the comment (see _images)
+
+    @field_validator("images", mode="before")
+    @classmethod
+    def _imgs(cls, v):
+        return _images(v)
 
 
 class Post(BaseModel):
@@ -140,6 +158,12 @@ class Post(BaseModel):
     comments_list: list[PostComment] | None = None   # None = not opened yet
     topic: str | None = None              # insights: promo | product | event | hiring | cause | holiday | brand | info | contest | other
     summary: str | None = None
+    images: list[dict] = Field(default_factory=list)   # the post's photos (see _images)
+
+    @field_validator("images", mode="before")
+    @classmethod
+    def _imgs(cls, v):
+        return _images(v)
 
 
 class Ad(BaseModel):

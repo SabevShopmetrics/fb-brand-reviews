@@ -5,9 +5,9 @@
 #   - a brand left unfinished (posts / comments left) is run again, at most 3 times in a row
 #   - the account pace (output/account_pace.json: daily / hourly limit, work hours, breaks, back-off after a
 #     throttle) says wait -> sleeps until it allows page loads again and continues the same brand
-#   - the account is on hold (Facebook asked for a login / check, or the account was restricted) -> STOPS until
-#     someone checks the account and runs: python -m fbreviews pace release
-#   - Facebook asks for a login / security check -> the queue STOPS (never gets around it)
+#   - a Facebook restriction -> 72 h of rest, then the warm-up again (the queue waits, it does not end)
+#   - Facebook asks for a login / security check -> no page loads (never gets around it); the queue does NOT end:
+#     it checks every 10 min and goes on by itself once someone has logged in again (24 h of rest, then warm-up)
 #   - a line "FRESH <brand>" starts a brand-new run (e.g. a brand that only has an old lite test), then finishes it
 #   - OpenWork closed, Facebook logged out, or the model server down -> waits and checks again every 10 min
 #     (scripts/queue_ready.py), never burns through the brands with failed or lite runs
@@ -22,14 +22,20 @@ nap() { local left=$1; while [ "$left" -gt 0 ]; do s=$(( left > 30 ? 30 : left )
 wait_pace() {
   local w
   w=$(.venv/bin/python -m fbreviews pace wait 2>/dev/null); [ -z "$w" ] && w=0
-  if [ "$w" = "-1" ]; then
-    say "⛔ акаунтът е задържан след сигнал от Facebook — опашката спира (проверете акаунта; после: python -m fbreviews pace release)"
-    exit 2
-  fi
+  [ "$w" = "-1" ] && { wait_hold; w=$(.venv/bin/python -m fbreviews pace wait 2>/dev/null); [ -z "$w" ] && w=0; }
   if [ "$w" -gt 0 ]; then
     say "⏸ темпо на акаунта: $(.venv/bin/python -m fbreviews pace 2>/dev/null) — чакам ${w}s"
     nap "$w"
   fi
+}
+# the account on hold (a login / check): wait for a person, never end the queue
+wait_hold() {
+  say "⛔ акаунтът е задържан след сигнал от Facebook — нищо не се отваря; чакам някой да влезе / провери акаунта в OpenWork (проверявам на 10 мин)"
+  while true; do
+    nap 600
+    .venv/bin/python -m fbreviews pace auto >/dev/null 2>&1
+    [ "$(.venv/bin/python -m fbreviews pace wait 2>/dev/null)" != "-1" ] && { say "▶ акаунтът е наред отново: $(.venv/bin/python -m fbreviews pace 2>/dev/null)"; return; }
+  done
 }
 wait_free() { while busy; do sleep 30; [ -f output/QUEUE_STOP ] && { say "QUEUE_STOP — спирам опашката"; exit 0; }; done; }
 # OpenWork's browser up, Facebook logged in, the model answering — otherwise wait (said once per new reason)
@@ -85,8 +91,12 @@ PY
     wait_free
     log=$(cat output/runs/current.log)
     if grep -qE "Спрях заради Facebook|login_required|blocked at|⛔" "$log"; then
-      say "⛔ Facebook поиска вход/проверка при $brand — опашката спира (провери акаунта в OpenWork)"
-      exit 2
+      say "⛔ Facebook поиска вход/проверка при $brand — спирам отварянето и чакам (не я заобикалям)"
+      # make sure the account is on hold (a stop seen outside the helpers), so the next start cannot hit it again
+      [ "$(.venv/bin/python -m fbreviews pace wait 2>/dev/null)" = "-1" ] || .venv/bin/python -m fbreviews pace hold login >/dev/null 2>&1
+      wait_pace   # on hold: waits for someone to log in again, then the rest and the warm-up
+      tries=0
+      continue
     fi
     # the run could not even start (model / OpenWork gone), lost OpenWork's browser midway, or fell back to lite
     # (logged out): not a real try — wait_ready waits for the browser, then run_bg.sh resumes the unfinished run

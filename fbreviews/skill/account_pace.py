@@ -10,8 +10,10 @@ account was then barred from writing reviews. This module keeps the load low and
   signals     soft (errors / empty pages)  -> pause 1 h
               throttle (feed stops loading) -> stop for the day, half the cap tomorrow, one level down;
                                                2 throttles in 7 days -> 72 h pause
-              login / checkpoint / restricted -> hold: nothing runs until the user releases it (release()),
-                                               then 48 h of rest and the warm-up from the start
+              restricted (a feature barred)   -> 72 h of rest, then the warm-up from the start (no stop)
+              login / checkpoint              -> hold: no page loads until someone logs in again / clears the
+                                               check (auto_release() once the account is logged in), then 24 h
+                                               of rest and the warm-up from the start
 
 Pure Python, no imports from the package: the agent's REPL loads it next to agent_helpers.py, and the pipeline and
 the queue read the same file. Every function takes `now` (epoch seconds) so tests can move the clock.
@@ -37,8 +39,10 @@ REST_WEEKDAY = 6                 # Sunday: no page loads
 DAY_STARTS_AT_H = 4              # a day's counters run 04:00-04:00 (every window ends by 01:00)
 SOFT_PAUSE_S = 3600
 THROTTLE_REPEAT_DAYS, THROTTLE_REPEAT_PAUSE_S = 7, 72 * 3600
-RELEASE_REST_S = 48 * 3600
-HOLD_KINDS = ("login", "checkpoint", "restricted")
+RELEASE_REST_S = 24 * 3600
+RESTRICTED_REST_S = 72 * 3600
+HOLD_KINDS = ("login", "checkpoint")
+CHECKPOINT_MIN_HOLD_S = 24 * 3600   # a check is retried at most once a day, even when the account looks logged in
 FILE_NAME = "account_pace.json"   # in output/
 
 
@@ -172,13 +176,27 @@ def record_signal(st, kind, now):
             _pause(st, max(tomorrow, now + THROTTLE_REPEAT_PAUSE_S), "второ ограничение за 7 дни — пауза 72 ч")
         else:
             _pause(st, tomorrow, "Facebook ограничи зареждането — край за днес")
+    elif kind == "restricted":
+        st["level"], st["level_since"], st["session_start"] = 0, now, None
+        _pause(st, now + RESTRICTED_REST_S, "ограничение от Facebook — 72 ч почивка, после загряване")
     elif kind in HOLD_KINDS:
-        st["hold"], st["level"], st["level_since"] = kind, 0, now
+        st["hold"], st["hold_since"], st["level"], st["level_since"] = kind, now, 0, now
         st["session_start"] = None
 
 
+def auto_release(st, now, logged_in):
+    """The queue checks the account while it is on hold: once Facebook is logged in again (someone logged in /
+    cleared the check), the hold ends by itself — a check only after a day. True if released."""
+    if not st.get("hold") or not logged_in:
+        return False
+    if st["hold"] == "checkpoint" and now - st.get("hold_since", now) < CHECKPOINT_MIN_HOLD_S:
+        return False
+    release(st, now)
+    return True
+
+
 def release(st, now, rest=True):
-    """The user checked the account and says go on: the warm-up starts again, after 48 h of rest."""
+    """The account is fine again: the warm-up starts again, after 24 h of rest."""
     st["hold"], st["level"], st["level_since"], st["session_start"] = None, 0, now, None
     st["resume_at"], st["resume_reason"] = (now + RELEASE_REST_S, "почивка след сигнал от Facebook") if rest else (0, "")
 

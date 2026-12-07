@@ -760,8 +760,25 @@ window.__fbx = (function () {
       comments: lab(/,\s*([\d.,]+\s*(?:хил\.|млн\.|[KkMm])?)\s*(коментар|comment)/i) || 0,
       shares: lab(/,\s*([\d.,]+\s*(?:хил\.|млн\.|[KkMm])?)\s*(споделян|share)/i) || 0,
       views: num((t.match(/([\d.,]+\s*(хил\.|млн\.|[KkMm])?)\s*(гледания|показвания|views|plays)/i) || [])[0]),
-      header: head.slice(0, 200)
+      header: head.slice(0, 200),
+      images: contentImages(A)
     };
+  }
+
+  // The content photos of one post / comment (never avatars, emoji or reaction icons): fbcdn images at least 120 px,
+  // and only the element's own (a reply's photo belongs to the reply). The model describes them later.
+  function contentImages(el) {
+    var out = [];
+    Array.prototype.forEach.call(el.querySelectorAll('img'), function (im) {
+      if (im.closest('[role="article"]') !== el) return;
+      var src = im.currentSrc || im.src || '';
+      if (!/scontent|fbcdn/.test(src) || /\/rsrc\.php|emoji|static\.xx/.test(src)) return;
+      var r = im.getBoundingClientRect();
+      var w = Math.max(im.naturalWidth || 0, im.width || 0, r.width || 0), h = Math.max(im.naturalHeight || 0, im.height || 0, r.height || 0);
+      if (w < 120 || h < 120) return;
+      if (out.indexOf(src) < 0) out.push(src);
+    });
+    return out.slice(0, 10);
   }
 
   function postKey(p) {
@@ -796,6 +813,7 @@ window.__fbx = (function () {
       if (!old) { acc.order.push(k); acc.map[k] = p; return; }
       if ((p.text || '').length > (old.text || '').length) old.text = p.text;
       ['reactions', 'comments', 'shares', 'views'].forEach(function (f) { if ((p[f] || 0) > (old[f] || 0)) old[f] = p[f]; });
+      (p.images || []).forEach(function (u) { old.images = old.images || []; if (old.images.indexOf(u) < 0 && old.images.length < 10) old.images.push(u); });
     });
     return acc;
   }
@@ -939,7 +957,8 @@ window.__fbx = (function () {
       var depth = replyTo || /^(отговор|reply)/i.test(m[1]) || a.parentElement.closest('[role="article"][aria-label]') ? 2 : 1;
       var tagsOnly = text && text.split(/\s{2,}|\n/).every(function (s) { return /^[A-ZА-Я][\p{L}'.-]+(\s+[A-ZА-Я][\p{L}'.-]+){0,3}$/u.test(s.trim()) || !s.trim(); });
       out.push({ author: author, text: text, date_text: when, depth: depth,
-                 is_page_reply: isPage, by_post_author: byAuthor, reply_to: replyTo, tags_only: !!tagsOnly });
+                 is_page_reply: isPage, by_post_author: byAuthor, reply_to: replyTo, tags_only: !!tagsOnly && !contentImages(a).length,
+                 images: contentImages(a) });
     });
     return { found: !!root, comments: out };
   }

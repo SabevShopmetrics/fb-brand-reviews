@@ -62,6 +62,7 @@ details.f .n{min-width:60px;font-size:19px;font-weight:650}details.f .t{flex:1;f
 details.f p{margin:6px 0 0 80px;color:var(--ink2);font-size:13px}
 .acts{display:grid;gap:6px;margin-top:10px;counter-reset:a}.act{display:flex;gap:10px;align-items:baseline;font-size:13px}
 .act:before{counter-increment:a;content:counter(a);flex:none;width:20px;height:20px;border-radius:50%;background:var(--ink);color:var(--page);font-size:11px;font-weight:650;display:grid;place-items:center}
+.gal{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px;margin-top:12px}.gal figure{margin:0}.gal img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;border:1px solid var(--border);display:block}.gal figcaption{font-size:11px;color:var(--muted);margin-top:4px;line-height:1.3}
 .tag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:999px;background:var(--wash);color:var(--ink2);margin:0 4px 2px 0}.tag.neg{color:var(--crit)}
 svg{display:block;overflow:visible}svg text{fill:var(--muted);font-size:11px;font-family:inherit}svg .vl{fill:var(--ink2)}svg .nm{fill:var(--ink)}
 .legend{display:flex;flex-wrap:wrap;gap:12px;font-size:12px;color:var(--ink2);margin-top:8px}.legend span{display:inline-flex;align-items:center;gap:6px}.legend i{width:10px;height:10px;border-radius:3px;display:inline-block}
@@ -188,6 +189,8 @@ button.b{background:var(--ink);color:var(--page);border:0;border-radius:8px;padd
       <div class="card"><h3>Формат <span>брой · ангажираност на пост</span></h3><div id="chPostF"></div></div>
       <div class="card"><h3>Най-силни и най-слаби постове</h3><div id="postTop" class="list"></div></div>
     </div>
+    <div class="card" style="margin-top:12px"><h3>Снимки <span>моделът описва всяка с 2–5 думи; важните за бранда са запазени</span></h3>
+      <div id="photoKinds"></div><div id="photoGal" class="gal"></div></div>
   </section>
 
   <section data-s="community" hidden>
@@ -664,7 +667,7 @@ function content(sl, M, base) {
     ['Последователи', cmp(M.followers), '', ''],
   ]);
   const posts = sl.posts;
-  if (!posts.length) { ['chPostM', 'chPostT', 'chPostF', 'postTop'].forEach(id => none($(id), 'Няма извлечени постове за този обхват')); return; }
+  if (!posts.length) { ['chPostM', 'chPostT', 'chPostF', 'postTop', 'photoKinds'].forEach(id => none($(id), 'Няма извлечени постове за този обхват')); $('photoGal').innerHTML = ''; return; }
   columns($('chPostM'), monthsRange(monthsOf(posts), S.period || 24), [{key: 'n', label: 'постове', color: '--s1'}], byMonth(posts, () => 'n'));
   const grp = k => { const g = {}; posts.forEach(x => { const v = x[k] || 'other'; g[v] = g[v] || {n: 0, e: 0}; g[v].n++; g[v].e += x._eng; }); return Object.entries(g).sort((a, b) => b[1].n - a[1].n); };
   const bars = (el, arr, names) => { const best = Math.max(...arr.map(([, v]) => v.e / v.n));
@@ -673,6 +676,22 @@ function content(sl, M, base) {
   const sorted = [...posts].sort((a, b) => b._eng - a._eng), row = (x, up) => item(`<b style="color:var(${up ? '--ink' : '--muted'});font-size:14px">${fmt(x._eng)}</b><br>${dstr(x._date)}`,
     `${esc(x.summary || (x.text || '').slice(0, 110))} <span class="tag">${esc(PTOPIC[x.topic] || x.topic || '')}</span><span class="tag">${esc(FMT_[x.type] || '')}</span>`, x.permalink);
   $('postTop').innerHTML = '<div class="note" style="margin:0 0 4px">най-силни</div>' + sorted.slice(0, 4).map(x => row(x, true)).join('') + (sorted.length > 6 ? '<div class="note" style="margin:12px 0 4px">най-слаби</div>' + sorted.slice(-3).reverse().map(x => row(x, false)).join('') : '');
+  photos(posts, sl.comments || []);
+}
+
+/* СНИМКИ — what the model saw in the photos of posts and comments */
+const PKIND = {logo: 'лого', new_location: 'нов обект', storefront: 'фасада / обект', menu: 'меню / цени', promo: 'промоция',
+  product: 'продукт', event: 'събитие', food: 'храна / напитки', people: 'хора', staff: 'персонал', interior: 'интериор', other: 'друго'};
+function photos(posts, comments) {
+  const all = posts.flatMap(x => (x.images || []).map(i => ({...i, _link: x.permalink, _date: x._date, _from: 'пост'})))
+    .concat(comments.flatMap(c => (c.images || []).map(i => ({...i, _link: c._post && c._post.permalink, _date: c._date, _from: 'коментар'}))));
+  const seen = all.filter(i => i.description);
+  if (!seen.length) { none($('photoKinds'), all.length ? `${fmt(all.length)} снимки — още не са описани от модела` : 'Няма снимки в постовете за този обхват'); $('photoGal').innerHTML = ''; return; }
+  const k = {}; seen.forEach(i => k[i.kind || 'other'] = (k[i.kind || 'other'] || 0) + 1);
+  const imp = seen.filter(i => i.important && i.file);
+  hbars($('photoKinds'), Object.entries(k).sort((a, b) => b[1] - a[1]).map(([kk, n]) => ({label: PKIND[kk] || kk, v: n, text: String(n), tip: `${PKIND[kk] || kk}: ${n} снимки\nнапр. „${esc((seen.find(i => (i.kind || 'other') === kk) || {}).description || '')}“`, color: imp.some(i => i.kind === kk) ? '--s1' : '--axis'})), '--axis');
+  $('photoGal').innerHTML = imp.length ? imp.slice(0, 48).map(i => `<figure><a href="${esc(i._link || i.file)}" target="_blank" rel="noopener"><img src="${esc(i.file)}" alt="${esc(i.description)}" loading="lazy" onerror="this.closest('figure').remove()"></a><figcaption>${esc(i.description)} · ${esc(PKIND[i.kind] || i.kind)} · ${esc(i._from)}${i._date ? ' · ' + dstr(i._date) : ''}</figcaption></figure>`).join('')
+    : '<div class="note">Няма снимки, важни за бранда (лого, нов обект, меню, промоция) — останалите са само описани.</div>';
 }
 
 /* ОБЩНОСТ — what people write under the posts */

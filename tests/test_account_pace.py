@@ -78,16 +78,34 @@ def test_a_throttle_ends_the_day_halves_tomorrow_and_a_second_one_pauses_three_d
     assert ap.check(st, later, Low())["resume_at"] >= later + 72 * 3600
 
 
-def test_a_login_or_restriction_holds_everything_until_the_user_releases_it():
+def test_a_login_holds_page_loads_until_the_account_is_logged_in_again():
+    now = at(f"{MON} 12:00")
+    st = ap.new_state(now)
+    st.update(level=4)
+    ap.record_signal(st, "login", now)
+    assert ap.check(st, now, Low())["state"] == "hold"
+    assert ap.wait_seconds(st, now + 30 * 86400) is None    # never runs out on its own
+    assert not ap.auto_release(st, now + 3600, logged_in=False)
+    assert ap.auto_release(st, now + 3600, logged_in=True)  # someone logged in again
+    assert st["level"] == 0 and st["hold"] is None
+    assert ap.wait_seconds(st, now + 3600) == 24 * 3600     # 24 h of rest first
+
+
+def test_a_check_is_retried_at_most_once_a_day():
+    now = at(f"{MON} 12:00")
+    st = ap.new_state(now)
+    ap.record_signal(st, "checkpoint", now)
+    assert not ap.auto_release(st, now + 3600, logged_in=True)
+    assert ap.auto_release(st, now + 25 * 3600, logged_in=True)
+
+
+def test_a_restriction_rests_three_days_and_starts_the_warm_up_again_without_stopping():
     now = at(f"{MON} 12:00")
     st = ap.new_state(now)
     st.update(level=4)
     ap.record_signal(st, "restricted", now)
-    assert ap.check(st, now, Low())["state"] == "hold"
-    assert ap.wait_seconds(st, now + 30 * 86400) is None    # never runs out on its own
-    ap.release(st, now + 86400)
-    assert st["level"] == 0 and st["hold"] is None
-    assert ap.wait_seconds(st, now + 86400) == 48 * 3600    # 48 h of rest first
+    assert st["hold"] is None and st["level"] == 0
+    assert ap.check(st, now, Low())["resume_at"] == now + 72 * 3600
 
 
 def test_the_level_goes_up_only_after_quiet_time():

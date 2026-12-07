@@ -1388,7 +1388,8 @@ def test_a_short_account_pause_is_waited_out_and_a_long_one_ends_the_run(tmp_pat
     from fbreviews.pipeline import account_gate, pace_pause
     from fbreviews.skill import account_pace as ap
     pace = tmp_path / "account_pace.json"
-    now = [ap.next_open(1_800_000_000, ap.LEVELS[0])]          # inside a work window
+    from datetime import datetime
+    now = [datetime(2026, 12, 14, 10, 0).timestamp()]          # mid-morning: tomorrow's 07:00 is far off
     clock = lambda: now[0]                                     # noqa: E731
 
     async def sleep(s):

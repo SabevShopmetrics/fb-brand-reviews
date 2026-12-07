@@ -1,15 +1,16 @@
 """One pace for the whole Facebook account, shared by every brand and run (output/account_pace.json).
 
 Why: until Dec 2026 the daily cap lived in each run's own workspace, so it never limited the account: 24,197 page
-loads in 12 days, 2,200-4,800 a day, day and night, 11-17 s apart, and runs resumed after Facebook's warnings. The
-account was then barred from writing reviews. This module keeps the load low and backs off at once:
+loads in 12 days, 2,200-4,800 a day, 11-17 s apart in bursts, and runs resumed after Facebook's warnings. The
+account was then barred from writing reviews. This module keeps the load low and even, and backs off at once:
 
   levels      warm-up 200 -> 400 -> 700 a day (a week each), then 1,500, then 2,000 after 2 quiet weeks
-  window      page loads only inside the level's hours; one rest day a week
-  sessions    30-60 min of work, then a 15-40 min break
+  day/night   runs around the clock: the day (07-23) gets 80% of the day's pages, the night (23-07) 20%;
+              inside each part the pages are spread evenly over the time left (no bursts, no idle hours)
+  sessions    30-60 min of work, then a 5-15 min break
   signals     soft (errors / empty pages)  -> pause 1 h
-              throttle (feed stops loading) -> stop for the day, half the cap tomorrow, one level down;
-                                               2 throttles in 7 days -> 72 h pause
+              throttle (feed stops loading) -> nothing more until the next day (07:00), half the cap that day,
+                                               one level down; 2 throttles in 7 days -> 72 h pause
               restricted (a feature barred)   -> 72 h of rest, then the warm-up from the start (no stop)
               login / checkpoint              -> hold: no page loads until someone logs in again / clears the
                                                check (auto_release() once the account is logged in), then 24 h
@@ -26,17 +27,20 @@ import tempfile
 from datetime import datetime, timedelta
 
 LEVELS = [
-    {"name": "warmup1", "day": 200, "hour": 40, "gap": (25, 50), "window": (9, 22), "min_days": 7},
-    {"name": "warmup2", "day": 400, "hour": 50, "gap": (25, 50), "window": (9, 22), "min_days": 7},
-    {"name": "warmup3", "day": 700, "hour": 70, "gap": (20, 45), "window": (9, 22), "min_days": 7},
-    {"name": "fast", "day": 1500, "hour": 120, "gap": (15, 30), "window": (8, 24), "min_days": 14},
-    {"name": "max", "day": 2000, "hour": 150, "gap": (12, 25), "window": (7, 25), "min_days": None},  # 25 = 01:00
+    {"name": "warmup1", "day": 200, "hour": 40, "gap": (25, 50), "min_days": 7},
+    {"name": "warmup2", "day": 400, "hour": 50, "gap": (25, 50), "min_days": 7},
+    {"name": "warmup3", "day": 700, "hour": 70, "gap": (20, 45), "min_days": 7},
+    {"name": "fast", "day": 1500, "hour": 120, "gap": (15, 30), "min_days": 14},
+    {"name": "max", "day": 2000, "hour": 150, "gap": (12, 25), "min_days": None},
 ]
+# (name, start hour, end hour, share of the day's pages); the counting day runs 07:00-07:00
+BANDS = [("ден", 7, 23, 0.8), ("нощ", 23, 31, 0.2)]
+DAY_STARTS_AT_H = 7
+JITTER = (0.6, 1.4)              # spread interval x this
+MAX_GAP_S = 600                  # the longest wait inside a page-reading helper (cell / content budgets)
 SESSION_S = (30 * 60, 60 * 60)   # work this long ...
-BREAK_S = (15 * 60, 40 * 60)     # ... then rest this long
+BREAK_S = (5 * 60, 15 * 60)      # ... then rest this long
 NEW_SESSION_GAP_S = 15 * 60      # no load for this long = the next load starts a new session
-REST_WEEKDAY = 6                 # Sunday: no page loads
-DAY_STARTS_AT_H = 4              # a day's counters run 04:00-04:00 (every window ends by 01:00)
 SOFT_PAUSE_S = 3600
 THROTTLE_REPEAT_DAYS, THROTTLE_REPEAT_PAUSE_S = 7, 72 * 3600
 RELEASE_REST_S = 24 * 3600
@@ -47,9 +51,9 @@ FILE_NAME = "account_pace.json"   # in output/
 
 
 def new_state(now):
-    return {"level": 0, "level_since": now, "day": None, "pages_day": 0, "hour_start": 0, "pages_hour": 0,
-            "last": 0, "session_start": None, "session_len": 0, "resume_at": 0, "resume_reason": "", "hold": None,
-            "halve_day": None, "signals": []}
+    return {"level": 0, "level_since": now, "day": None, "pages_day": 0, "band": None, "pages_band": 0,
+            "hour_start": 0, "pages_hour": 0, "last": 0, "session_start": None, "session_len": 0, "resume_at": 0,
+            "resume_reason": "", "hold": None, "halve_day": None, "signals": []}
 
 
 def load(path, now):
@@ -74,32 +78,29 @@ def level_of(st):
     return LEVELS[max(0, min(int(st.get("level") or 0), len(LEVELS) - 1))]
 
 
+def _day_start(now):
+    t = datetime.fromtimestamp(now)
+    d = t.replace(hour=DAY_STARTS_AT_H, minute=0, second=0, microsecond=0)
+    return d if t >= d else d - timedelta(days=1)
+
+
 def day_key(now):
-    return (datetime.fromtimestamp(now) - timedelta(hours=DAY_STARTS_AT_H)).date().isoformat()
+    return _day_start(now).date().isoformat()
 
 
-def _windows(now, lv):
-    """The level's work windows from yesterday on, as (start, end) epoch pairs; none on the rest day."""
-    base = datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0)
-    out = []
-    for d in range(-1, 9):
-        day = base + timedelta(days=d)
-        if day.weekday() == REST_WEEKDAY:
-            continue
-        out.append(((day + timedelta(hours=lv["window"][0])).timestamp(),
-                    (day + timedelta(hours=lv["window"][1])).timestamp()))
-    return out
+def next_day_start(now):
+    return (_day_start(now) + timedelta(days=1)).timestamp()
 
 
-def next_open(now, lv, after_day=False):
-    """When page loads may run: now if inside a window, else the next window's start. after_day: the first window
-    of a later counting day (the daily cap is used up)."""
-    for start, end in _windows(now, lv):
-        if after_day and day_key(start) <= day_key(now):
-            continue
-        if end > now:
-            return max(start, now)
-    return now + 86400
+def band_of(now):
+    """(name, start, end, share) of the part of the day `now` is in."""
+    d0 = _day_start(now)
+    for name, a, b, share in BANDS:
+        start, end = d0 + timedelta(hours=a - DAY_STARTS_AT_H), d0 + timedelta(hours=b - DAY_STARTS_AT_H)
+        if start.timestamp() <= now < end.timestamp():
+            return name, start.timestamp(), end.timestamp(), share
+    name, a, b, share = BANDS[-1]
+    return name, (d0 + timedelta(hours=a - DAY_STARTS_AT_H)).timestamp(), next_day_start(now), share
 
 
 def _pause(st, until, reason):
@@ -123,26 +124,33 @@ def cap_today(st, now):
     return lv["day"] // 2 if st.get("halve_day") == day_key(now) else lv["day"]
 
 
+def band_cap(st, now):
+    return max(1, round(cap_today(st, now) * band_of(now)[3]))
+
+
 def check(st, now, rnd=random):
     """May a page load now? Updates the counters and the session in st (save it after). Returns
     {'ok': True, 'gap': seconds to wait first} or {'ok': False, 'state': 'paused'|'hold', 'resume_at', 'reason'}."""
     if st.get("hold"):
         return {"ok": False, "state": "hold", "resume_at": None,
-                "reason": f"Facebook сигнал ({st['hold']}) — чака потвърждение от потребителя"}
+                "reason": f"Facebook сигнал ({st['hold']}) — чака някой да влезе / провери акаунта"}
     if st.get("resume_at", 0) > now:
         return {"ok": False, "state": "paused", "resume_at": st["resume_at"], "reason": st.get("resume_reason", "")}
     _maybe_level_up(st, now)
     lv = level_of(st)
     if st.get("day") != day_key(now):
         st["day"], st["pages_day"] = day_key(now), 0
-    opens = next_open(now, lv)
-    if opens > now:
-        st["session_start"] = None
-        return _pause(st, opens, "извън работните часове" if datetime.fromtimestamp(now).weekday() != REST_WEEKDAY
-                      else "почивен ден")
     if st["pages_day"] >= cap_today(st, now):
         st["session_start"] = None
-        return _pause(st, next_open(now, lv, after_day=True), f"дневният лимит от {cap_today(st, now)} страници")
+        return _pause(st, next_day_start(now), f"дневният лимит от {cap_today(st, now)} страници")
+    name, b_start, b_end, _ = band_of(now)
+    key = f"{day_key(now)}:{name}"
+    if st.get("band") != key:
+        st["band"], st["pages_band"] = key, 0
+    allow = band_cap(st, now)
+    if st["pages_band"] >= allow:
+        st["session_start"] = None
+        return _pause(st, b_end, f"делът за {name}та ({allow} страници)")
     if now - st.get("hour_start", 0) >= 3600:
         st["hour_start"], st["pages_hour"] = now, 0
     if st["pages_hour"] >= lv["hour"]:
@@ -152,11 +160,16 @@ def check(st, now, rnd=random):
     elif now - st["session_start"] >= st["session_len"]:
         st["session_start"] = None
         return _pause(st, now + rnd.uniform(*BREAK_S), "почивка между сесиите")
-    return {"ok": True, "gap": max(0.0, rnd.uniform(*lv["gap"]) - (now - st.get("last", 0)))}
+    # spread what is left of this part's pages evenly over its time left
+    interval = (b_end - now) / max(1, allow - st["pages_band"])
+    # (never longer than MAX_GAP_S inline: a slow night just ends its share earlier and waits for 07:00)
+    want = min(MAX_GAP_S, max(rnd.uniform(*lv["gap"]), interval * rnd.uniform(*JITTER)))
+    return {"ok": True, "gap": max(0.0, want - (now - st.get("last", 0)))}
 
 
 def record_load(st, now):
     st["pages_day"] = st.get("pages_day", 0) + 1
+    st["pages_band"] = st.get("pages_band", 0) + 1
     st["pages_hour"] = st.get("pages_hour", 0) + 1
     st["last"] = now
 
@@ -168,14 +181,13 @@ def record_signal(st, kind, now):
         _pause(st, now + SOFT_PAUSE_S, "грешки / празни страници — пауза 1 ч")
     elif kind == "throttle":
         st["level"], st["level_since"] = max(0, int(st.get("level") or 0) - 1), now
-        lv = level_of(st)
-        tomorrow = next_open(now, lv, after_day=True)
+        tomorrow = next_day_start(now)
         st["halve_day"] = day_key(tomorrow)
         recent = [s for s in st["signals"] if s["kind"] == "throttle" and now - s["ts"] < THROTTLE_REPEAT_DAYS * 86400]
         if len(recent) >= 2:
             _pause(st, max(tomorrow, now + THROTTLE_REPEAT_PAUSE_S), "второ ограничение за 7 дни — пауза 72 ч")
         else:
-            _pause(st, tomorrow, "Facebook ограничи зареждането — край за днес")
+            _pause(st, tomorrow, "Facebook ограничи зареждането — до утре")
     elif kind == "restricted":
         st["level"], st["level_since"], st["session_start"] = 0, now, None
         _pause(st, now + RESTRICTED_REST_S, "ограничение от Facebook — 72 ч почивка, после загряване")
@@ -212,8 +224,9 @@ def wait_seconds(st, now):
 def describe(st, now):
     lv = level_of(st)
     w = wait_seconds(st, now)
+    name = band_of(now)[0]
     when = "задържано до потвърждение" if w is None else "сега" if w == 0 else \
         datetime.fromtimestamp(now + w).strftime("%Y-%m-%d %H:%M")
-    return (f"ниво {lv['name']} ({lv['day']}/ден, {lv['hour']}/час, {lv['window'][0]:02d}-{lv['window'][1] % 24:02d} ч); "
-            f"днес {st.get('pages_day', 0)}/{cap_today(st, now)}; следващо зареждане: {when}"
-            + (f" ({st.get('resume_reason')})" if w else ""))
+    return (f"ниво {lv['name']} ({lv['day']}/ден: ден 80% / нощ 20%, до {lv['hour']}/час); днес "
+            f"{st.get('pages_day', 0)}/{cap_today(st, now)}, сега е {name} ({st.get('pages_band', 0)}/"
+            f"{band_cap(st, now)}); следващо зареждане: {when}" + (f" ({st.get('resume_reason')})" if w else ""))

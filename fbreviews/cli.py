@@ -114,6 +114,12 @@ def main(argv: list[str] | None = None) -> int:
     db = sub.add_parser("dashboard", help="output/index.html — всички извлечени брандове с табове")
     db.add_argument("--out", type=Path, default=Path("output"))
 
+    pc = sub.add_parser("pace", help="темпото на акаунта: show | wait | release [--now] | hold <kind>")
+    pc.add_argument("action", nargs="?", default="show", choices=("show", "wait", "release", "hold"))
+    pc.add_argument("kind", nargs="?", default="restricted", help="за hold: restricted | login | checkpoint")
+    pc.add_argument("--now", action="store_true", help="release без 48-те часа почивка")
+    pc.add_argument("--out", type=Path, default=Path("output"))
+
     a = p.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if a.verbose else logging.WARNING,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -121,6 +127,26 @@ def main(argv: list[str] | None = None) -> int:
 
     if a.cmd == "check":
         return cmd_check(s)
+
+    if a.cmd == "pace":
+        import time as _time
+
+        from .skill import account_pace as ap
+
+        path, now = a.out / ap.FILE_NAME, _time.time()
+        st = ap.load(path, now)
+        if a.action == "wait":   # for the queue: seconds until a page load may run, -1 while on hold
+            w = ap.wait_seconds(st, now)
+            print(-1 if w is None else w)
+            return 0
+        if a.action == "release":
+            ap.release(st, now, rest=not a.now)
+            ap.save(path, st)
+        elif a.action == "hold":
+            ap.record_signal(st, a.kind, now)
+            ap.save(path, st)
+        print(ap.describe(st, now))
+        return 0
 
     if a.cmd == "resume-target":
         from .pipeline import unfinished_run

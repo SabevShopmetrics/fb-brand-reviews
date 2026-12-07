@@ -1349,3 +1349,71 @@ def test_the_post_analysis_cache_is_saved_while_the_model_still_works(tmp_path, 
                        posts=[Post(text=f"post {i}") for i in range(3)])
     asyncio.run(insights.analyze_posts([r], llm={"model": "m"}, cache_path=cache, batch_size=1, concurrency=1))
     assert seen[0] is False and seen[-1] is True
+
+
+def _helpers_with_account(ws: Path, pace_file: Path):
+    aw = install_skill(ws, {"max_locations": 3, "pace_min_s": 0, "pace_max_s": 0, "account_pace_file": str(pace_file)})
+    import os
+    os.environ["BU_STATE_DIR"] = str(ws / ".browser-use")
+    spec = importlib.util.spec_from_file_location("agent_helpers_acct", aw / "agent_helpers.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def test_page_loads_follow_the_account_wide_pace(tmp_path):
+    import time
+    from fbreviews.skill import account_pace as ap
+    pace = tmp_path / "account_pace.json"
+    st = ap.new_state(time.time())
+    st.update(resume_at=time.time() + 600, resume_reason="почивка между сесиите")
+    ap.save(pace, st)
+    m = _helpers_with_account(tmp_path / "ws", pace)
+    r = m.fb_open("https://www.facebook.com/x")   # no page load: the account is on a break
+    assert r["state"] == "cap_reached" and "почивка" in r["reason"]
+    st = ap.load(pace, time.time())
+    ap.record_signal(st, "restricted", time.time())
+    ap.save(pace, st)
+    r = m.fb_open("https://www.facebook.com/x")   # on hold: the run stops like a Facebook check
+    assert r["state"] == "stopped" and (tmp_path / "ws" / "STOP").exists()
+    # a signal seen in a run reaches the shared file
+    (tmp_path / "ws" / "STOP").unlink()
+    ap.save(pace, ap.new_state(time.time()))
+    m._account_signal("throttle")
+    assert ap.load(pace, time.time())["signals"][-1]["kind"] == "throttle"
+
+
+def test_a_short_account_pause_is_waited_out_and_a_long_one_ends_the_run(tmp_path):
+    import asyncio
+    from fbreviews.pipeline import account_gate, pace_pause
+    from fbreviews.skill import account_pace as ap
+    pace = tmp_path / "account_pace.json"
+    now = [ap.next_open(1_800_000_000, ap.LEVELS[0])]          # inside a work window
+    clock = lambda: now[0]                                     # noqa: E731
+
+    async def sleep(s):
+        now[0] += s
+
+    st = ap.new_state(now[0])
+    st.update(resume_at=now[0] + 20 * 60, resume_reason="почивка между сесиите", last=now[0])
+    ap.save(pace, st)
+    lines = []
+    assert asyncio.run(pace_pause(pace, lines.append, sleep=sleep, clock=clock)) == "go"
+    assert "почивка" in lines[0] and now[0] >= st["resume_at"]
+    st = ap.load(pace, now[0])
+    ap.record_signal(st, "throttle", now[0])                     # end of the day
+    ap.save(pace, st)
+    assert asyncio.run(pace_pause(pace, lines.append, sleep=sleep, clock=clock)) == "long"
+    st = ap.load(pace, now[0])
+    ap.record_signal(st, "login", now[0])
+    ap.save(pace, st)
+    assert asyncio.run(pace_pause(pace, lines.append, sleep=sleep, clock=clock)) == "hold"
+    assert account_gate(pace).startswith("⛔ Спрях заради Facebook")
+    assert account_gate(None) is None
+
+
+def test_the_queue_waits_on_the_account_pace_and_stops_on_a_hold():
+    q = (Path(__file__).resolve().parents[1] / "scripts" / "queue.sh").read_text()
+    assert "00:15" not in q and "fbreviews pace wait" in q
+    assert q.index("wait_pace\n    wait_ready") > 0          # checked before every start
+    assert q.index("Спрях заради Facebook|") < q.index('grep -q "Дневният лимит"')

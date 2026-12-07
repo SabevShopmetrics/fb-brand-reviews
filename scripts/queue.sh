@@ -3,7 +3,10 @@
 # finished lines get "# done <time>" in front. Safe by design:
 #   - waits while another run is going (never two at once)
 #   - a brand left unfinished (posts / comments left) is run again, at most 3 times in a row
-#   - daily page cap reached  -> sleeps until 00:15 and continues the same brand
+#   - the account pace (output/account_pace.json: daily / hourly limit, work hours, breaks, back-off after a
+#     throttle) says wait -> sleeps until it allows page loads again and continues the same brand
+#   - the account is on hold (Facebook asked for a login / check, or the account was restricted) -> STOPS until
+#     someone checks the account and runs: python -m fbreviews pace release
 #   - Facebook asks for a login / security check -> the queue STOPS (never gets around it)
 #   - a line "FRESH <brand>" starts a brand-new run (e.g. a brand that only has an old lite test), then finishes it
 #   - OpenWork closed, Facebook logged out, or the model server down -> waits and checks again every 10 min
@@ -13,6 +16,21 @@ cd "$(dirname "$0")/.." || exit 1
 Q="${1:-output/queue.txt}"
 say() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*"; }
 busy() { [ -f output/runs/current.pid ] && kill -0 "$(cat output/runs/current.pid)" 2>/dev/null; }
+# sleep in steps, so QUEUE_STOP still works during a long pause
+nap() { local left=$1; while [ "$left" -gt 0 ]; do s=$(( left > 30 ? 30 : left )); sleep "$s"; left=$((left - s)); [ -f output/QUEUE_STOP ] && { say "QUEUE_STOP — спирам опашката"; rm -f output/QUEUE_STOP; exit 0; }; done; }
+# the account-wide pace: wait while it says so; stop for good while the account is on hold
+wait_pace() {
+  local w
+  w=$(.venv/bin/python -m fbreviews pace wait 2>/dev/null); [ -z "$w" ] && w=0
+  if [ "$w" = "-1" ]; then
+    say "⛔ акаунтът е задържан след сигнал от Facebook — опашката спира (проверете акаунта; после: python -m fbreviews pace release)"
+    exit 2
+  fi
+  if [ "$w" -gt 0 ]; then
+    say "⏸ темпо на акаунта: $(.venv/bin/python -m fbreviews pace 2>/dev/null) — чакам ${w}s"
+    nap "$w"
+  fi
+}
 wait_free() { while busy; do sleep 30; [ -f output/QUEUE_STOP ] && { say "QUEUE_STOP — спирам опашката"; exit 0; }; done; }
 # OpenWork's browser up, Facebook logged in, the model answering — otherwise wait (said once per new reason)
 wait_ready() {
@@ -57,6 +75,7 @@ PY
   else
   while true; do
     wait_free
+    wait_pace
     wait_ready
     tries=$((tries + 1))
     say "▶ $brand (опит $tries)"
@@ -81,9 +100,8 @@ PY
       fi
     fi
     if grep -q "Дневният лимит" "$log"; then
-      secs=$(( $(date -j -f '%Y-%m-%d %H:%M' "$(date -v+1d '+%Y-%m-%d') 00:15" +%s) - $(date +%s) ))
-      say "⏸ дневният лимит е достигнат — чакам до 00:15 (${secs}s) и продължавам $brand"
-      sleep "$secs"
+      say "⏸ темпото на акаунта спря $brand — изчаквам и продължавам същия бранд"
+      wait_pace
       tries=0
       continue
     fi

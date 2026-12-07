@@ -85,6 +85,7 @@ def install_skill(workspace: Path, config: dict) -> Path:
     aw.mkdir(parents=True, exist_ok=True)
     shutil.copy(SKILL_DIR / "agent_helpers.py", aw / "agent_helpers.py")
     shutil.copy(JS_FILE, aw / "fb_extract.js")
+    shutil.copy(SKILL_DIR / "account_pace.py", aw / "account_pace.py")
     dst = aw / "domain-skills"
     if dst.exists():
         shutil.rmtree(dst)

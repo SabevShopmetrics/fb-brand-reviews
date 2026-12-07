@@ -37,6 +37,14 @@ _CFG = json.loads((_HERE / "fb_config.json").read_text()) if (_HERE / "fb_config
 PACE_MIN = float(_CFG.get("pace_min_s", 4))        # seconds between page loads, at least
 PACE_MAX = float(_CFG.get("pace_max_s", 10))       # ... and at most
 DAILY_PAGE_CAP = int(_CFG.get("daily_page_cap", 5000))
+# One pace for the whole Facebook account (every brand and run): levels, work hours, breaks, back-off on signals.
+# See account_pace.py. Without the file (old configs, lite mode) the per-run pace above is used.
+ACCOUNT_PACE_FILE = _CFG.get("account_pace_file")
+sys.path.insert(0, str(_HERE))
+try:
+    import account_pace as _ap
+except ImportError:  # the skill was copied without it
+    _ap = None
 MAX_REVIEWS = int(_CFG.get("max_reviews", 100000))      # 100000 = all
 MAX_LOCATIONS = int(_CFG.get("max_locations", 100000))  # 100000 = all
 # Facebook does not show comment threads under reviews (recommendations) to viewers: only the count is collected.
@@ -342,14 +350,20 @@ def fb_open(url):
     _JS_SEEN.clear()   # a new page: the same check may now give a new answer
     if fb_stopped():
         return {"ok": False, "state": "stopped", "reason": fb_stopped()}
-    pace = _read("pace.json", {})
-    today = date.today().isoformat()
-    if pace.get("day") != today:
-        pace = {"day": today, "pages": 0, "last": 0}
-    if pace["pages"] >= DAILY_PAGE_CAP:
-        _say(f"⏸ Дневният лимит от {DAILY_PAGE_CAP} страници е достигнат — продължава утре (--resume)")
-        return {"ok": False, "state": "cap_reached", "reason": f"daily cap of {DAILY_PAGE_CAP} page loads reached"}
-    gap = random.uniform(PACE_MIN, PACE_MAX) - (time.time() - pace.get("last", 0))
+    account = _account_pace_before()
+    if account is not None and not account.get("ok", True):
+        return account
+    if account is None:  # per-run pace (lite mode / no account file)
+        pace = _read("pace.json", {})
+        today = date.today().isoformat()
+        if pace.get("day") != today:
+            pace = {"day": today, "pages": 0, "last": 0}
+        if pace["pages"] >= DAILY_PAGE_CAP:
+            _say(f"⏸ Дневният лимит от {DAILY_PAGE_CAP} страници е достигнат — продължава утре (--resume)")
+            return {"ok": False, "state": "cap_reached", "reason": f"daily cap of {DAILY_PAGE_CAP} page loads reached"}
+        gap = random.uniform(PACE_MIN, PACE_MAX) - (time.time() - pace.get("last", 0))
+    else:
+        gap = account["gap"]
     if gap > 0:
         time.sleep(gap)
     h = _h()
@@ -360,9 +374,12 @@ def fb_open(url):
     except Exception:
         pass
     time.sleep(3)
-    pace["pages"] += 1
-    pace["last"] = time.time()
-    _write("pace.json", pace)
+    if account is None:
+        pace["pages"] += 1
+        pace["last"] = time.time()
+        _write("pace.json", pace)
+    else:
+        _account_pace_loaded()
     state = {"state": "ok"}
     if _JS:  # the bundled check only, never an override's; a page still loading may not answer at once
         for attempt in range(3):
@@ -373,14 +390,72 @@ def fb_open(url):
             except Exception as e:
                 if attempt == 2:
                     _say(f"  страницата не отговаря ({str(e)[:60]}) — пропускам я")
+                    _account_soft_signal()
                     return {"ok": False, "state": "unknown", "reason": str(e)[:200]}
                 time.sleep(4)
+    _FAILED_LOADS[0] = 0
     if LITE and state.get("state") == "login_required" and "/login" not in (state.get("url") or ""):
         state = {**state, "state": "ok", "logged_out": True}
     if state.get("state") in ("login_required", "blocked"):
         _say("⛔ Facebook поиска вход или проверка за сигурност — спирам (не я заобикалям)")
         _stop(f"{state['state']} at {url}")
+        _account_signal("login" if state["state"] == "login_required" else "checkpoint")
     return {"ok": state.get("state") == "ok", **state}
+
+
+_FAILED_LOADS = [0]
+SOFT_FAILS = 3   # pages in a row that do not answer = a soft signal (pause 1 h)
+
+
+def _account_on():
+    return bool(ACCOUNT_PACE_FILE and _ap and not LITE)
+
+
+def _account_pace_before():
+    """Ask the account-wide pace before a page load. None = not in use; {'ok': True, 'gap': s}; or a stop the
+    caller returns as is (cap_reached for a pause, stopped for a hold)."""
+    if not _account_on():
+        return None
+    now = time.time()
+    st = _ap.load(ACCOUNT_PACE_FILE, now)
+    r = _ap.check(st, now)
+    _ap.save(ACCOUNT_PACE_FILE, st)
+    if r["ok"]:
+        return r
+    if r["state"] == "hold":
+        _say(f"⛔ Акаунтът е задържан: {r['reason']} — спирам (fbreviews pace release, щом Facebook е наред)")
+        _stop(f"account hold: {r['reason']}")
+        return {"ok": False, "state": "stopped", "reason": r["reason"]}
+    until = datetime.fromtimestamp(r["resume_at"]).strftime("%d.%m %H:%M")
+    _say(f"⏸ Дневният лимит / темпо на акаунта: {r['reason']} — пауза до {until}; спирам рунда")
+    return {"ok": False, "state": "cap_reached", "reason": f"account pace: {r['reason']} (until {until})",
+            "resume_at": r["resume_at"]}
+
+
+def _account_pace_loaded():
+    if not _account_on():
+        return
+    now = time.time()
+    st = _ap.load(ACCOUNT_PACE_FILE, now)
+    _ap.record_load(st, now)
+    _ap.save(ACCOUNT_PACE_FILE, st)
+
+
+def _account_signal(kind):
+    if not _account_on():
+        return
+    now = time.time()
+    st = _ap.load(ACCOUNT_PACE_FILE, now)
+    _ap.record_signal(st, kind, now)
+    _ap.save(ACCOUNT_PACE_FILE, st)
+
+
+def _account_soft_signal():
+    _FAILED_LOADS[0] += 1
+    if _FAILED_LOADS[0] >= SOFT_FAILS:
+        _FAILED_LOADS[0] = 0
+        _say(f"⏸ {SOFT_FAILS} страници подред не отговарят — пауза 1 ч за акаунта")
+        _account_signal("soft")
 
 
 _JS_REPEAT = {"expr": None, "n": 0}
@@ -1753,6 +1828,7 @@ def fb_extract_posts(url, name=None):
     if st.get("reason") == "throttled":   # Facebook stopped serving the feed: nothing here is the Page's real timeline
         pace = _read("pace.json", {})
         _write("pace.json", {**pace, "day": date.today().isoformat(), "pages": DAILY_PAGE_CAP, "last": time.time()})
+        _account_signal("throttle")   # the whole account: end of the day, half tomorrow, one level down
         _say("⏸ Facebook спря да зарежда постове (временно ограничение на акаунта) — Дневният лимит се смята за "
              "изчерпан; продължава утре (--resume), тази страница остава за по-късно")
         return {"status": "cap_reached", "posts": 0, "reason": "Facebook throttled the feed"}

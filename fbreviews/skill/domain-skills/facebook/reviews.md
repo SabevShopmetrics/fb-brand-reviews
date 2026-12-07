@@ -13,7 +13,7 @@ changes its UI (`fb_save_override`).
 - Never log in or out, never type credentials, never try to solve or get around a CAPTCHA, checkpoint or security
   check. If `fb_stopped()` returns text, or any helper returns status `login_required` / `blocked` / `stopped`,
   STOP the whole run at once and finish with that reason in notes. Do not retry.
-- Status `cap_reached` (daily page cap): stop and finish; the run continues another day.
+- Status `cap_reached` (the account's pace: daily / hourly limit, work hours or a break): stop and finish the round; the run waits and continues by itself.
 - Only open pages with `fb_open(url)` (or the helpers that use it), never `goto_url` directly: it keeps the pace
   that keeps the account safe. One tab only.
 - `fb_extract_reviews` saves each location itself. Use `fb_save_result(...)` only for a location you handled by hand.

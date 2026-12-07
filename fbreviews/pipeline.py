@@ -21,6 +21,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .layout import country_folder, find_runs, output_root
+from .skill import account_pace
 from .cdp_bridge import BridgeThread, facebook_logged_in
 from .classify import classify_replies
 from .config import Settings
@@ -617,6 +618,57 @@ def browser_alive(s, wait: int = 120) -> bool:
         time.sleep(15)
 
 
+def account_gate(pace_file) -> str | None:
+    """Before a run opens anything: a line that ends it at once (the account on hold, or paused for longer than a
+    short break), else None. The queue reads the line: ⛔ stops it, "Дневният лимит" makes it wait."""
+    import time as _time
+
+    if not pace_file:
+        return None
+    now = _time.time()
+    st = account_pace.load(pace_file, now)
+    w = account_pace.wait_seconds(st, now)
+    if w is None:
+        return (f"⛔ Спрях заради Facebook: акаунтът е задържан ({st.get('hold')}) — проверете акаунта, после "
+                "`python -m fbreviews pace release`.")
+    if w > SHORT_PAUSE_S:
+        until = datetime.fromtimestamp(now + w).strftime("%d.%m %H:%M")
+        return f"⏸ Дневният лимит / темпо на акаунта: пауза до {until} ({st.get('resume_reason')}) — не започвам."
+    return None
+
+
+SHORT_PAUSE_S = 3 * 3600   # a pause of the account pace this short is waited out inside the run
+PAUSE_HEARTBEAT_S = 20 * 60
+
+
+async def pace_pause(pace_file: Path | None, progress, *, sleep=asyncio.sleep, clock=None) -> str:
+    """After a round stopped on the account pace: 'go' (nothing to wait for, or a short pause — a break between
+    sessions, the hourly limit, a soft signal — waited out here, so the run goes on without a new start and report),
+    'long' (end of the work hours, the daily limit, a throttle: the run ends and the queue waits) or 'hold' (a
+    Facebook login / check / restriction: nothing runs until the user releases the account)."""
+    import time as _time
+
+    clock = clock or _time.time
+    if not pace_file:
+        return "long"
+    st = account_pace.load(pace_file, clock())
+    w = account_pace.wait_seconds(st, clock())
+    if w is None:
+        return "hold"
+    if w == 0:
+        return "go"
+    if w > SHORT_PAUSE_S:
+        return "long"
+    until = datetime.fromtimestamp(clock() + w).strftime("%H:%M")
+    progress(f"   ⏸ пауза на акаунта до {until} ({st.get('resume_reason') or 'темпо'}) — изчаквам и продължавам")
+    end = clock() + w
+    while clock() < end:
+        await sleep(min(PAUSE_HEARTBEAT_S, max(1, end - clock())))
+        if clock() < end:
+            progress(f"   ⏸ още чакам до {until}")
+    return "go"
+
+
 async def _content_rounds(run_dir, brand, s, llm, browser, ws, config, country, progress) -> None:
     """Phase 3 / 4 after every location's reviews: the posts of each saved Page, then the comments under them.
     Separate agent rounds with their own short task, so a long content phase never delays the reviews."""
@@ -649,6 +701,14 @@ async def _content_rounds(run_dir, brand, s, llm, browser, ws, config, country, 
             logger.warning("interim report failed: %s", e)
         if not await asyncio.to_thread(browser_alive, s):
             progress(f"   {BROWSER_GONE} — спирам; продължава с --resume, щом браузърът е отворен пак.")
+            return
+        if after["stopped"]:
+            return
+        paced = None if config.get("lite") else config.get("account_pace_file")
+        paused = await pace_pause(paced, progress) if paced else "go"
+        if paused in ("long", "hold"):
+            progress("⏸ Дневният лимит / темпо на акаунта — спирам за днес; продължава с --resume."
+                     if paused == "long" else "Спрях заради Facebook: акаунтът е задържан (fbreviews pace release).")
             return
         if (after["posts_todo"], after["comments_todo"]) == (before["posts_todo"], before["comments_todo"]):
             idle += 1
@@ -748,7 +808,8 @@ async def run(
     config = {"pace_min_s": s.pace_min_s, "pace_max_s": s.pace_max_s, "daily_page_cap": s.daily_page_cap,
               "scroll_max_s": s.location_max_s,
               "max_reviews": max_reviews, "max_locations": max_locations, "lite": lite,
-              "posts": posts, "post_comments": posts, "country": country}
+              "posts": posts, "post_comments": posts, "country": country,
+              "account_pace_file": str((output_root(run_dir) / account_pace.FILE_NAME).resolve())}
     if not locations_given and str(country or "all").lower() not in ("all", "world", "всички") \
             and (ws / "locations.json").exists():   # a resumed run drops stores it took from another country
         locs = json.loads((ws / "locations.json").read_text())
@@ -758,6 +819,11 @@ async def run(
             (ws / "locations.json").write_text(json.dumps(kept, ensure_ascii=False, indent=1))
             progress(f"Махам {len(locs) - len(kept)} локации извън {country}")
     progress(f"Папка: {run_dir}")
+    if not lite:
+        gate = account_gate(config.get("account_pace_file"))
+        if gate:
+            progress(gate)
+            return run_dir
 
     bridge = None
     if lite and hidden:
@@ -789,6 +855,7 @@ async def run(
         progress(f"Браузър: вграденият на OpenWork ({mode}), таб {(bridge.lease_info or {}).get('url', '?')}")
         browser = Browser(cdp_url=bridge.url, keep_alive=True)
     llm = make_llm(s)
+    paced_out = False
     try:
         idle_rounds = 0
         for round_no in range(len(meta["rounds"]) + 1, len(meta["rounds"]) + 1 + s.max_rounds):
@@ -833,7 +900,15 @@ async def run(
                 browser_gone = True  # no content rounds without a browser
                 break
             if sm.get("stop_reason") == "cap_reached" and not after["stopped"]:
+                # lite mode has no account: its cap is the run's own (pace.json), so it just stops for the day
+                paused = await pace_pause(None if lite else config.get("account_pace_file"), progress)
+                if paused == "go":
+                    continue
+                if paused == "hold":
+                    progress("Спрях заради Facebook: акаунтът е задържан (fbreviews pace release, щом е наред).")
+                    break
                 progress("⏸ Дневният лимит / ограничение от Facebook — спирам за днес; продължава с --resume.")
+                paced_out = True
                 break
             if after["stopped"] or sm.get("stop_reason") in ("login_required", "blocked"):
                 progress(f"Спрях заради Facebook: {after['stopped'] or sm.get('stop_reason')}. "
@@ -855,7 +930,7 @@ async def run(
                 progress(f"   рундът не донесе напредък — опитвам отново ({idle_rounds}/3)…")
             else:
                 idle_rounds = 0
-        if not lite and not progress_of(run_dir)["stopped"] and posts and not browser_gone:
+        if not lite and not progress_of(run_dir)["stopped"] and posts and not browser_gone and not paced_out:
             await _content_rounds(run_dir, brand, s, llm, browser, ws, config, country, progress)
     finally:
         try:

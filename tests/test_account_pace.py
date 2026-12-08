@@ -127,3 +127,16 @@ def test_the_level_goes_up_only_after_quiet_time():
     ap.record_signal(st, "soft", now + 86400)
     ap.check(st, now + 7 * 86400, Low())
     assert st["level"] == 0                                 # a signal in that week: stays
+
+
+def test_pages_counted_earlier_in_the_day_never_take_the_night_s_share():
+    st = ap.new_state(at(f"{MON} 07:00"))
+    st.update(day="2026-12-14", pages_day=14)                # e.g. counted before a restart
+    assert ap.check(st, at(f"{MON} 08:00"), Low())["ok"]
+    assert ap.band_cap(st, at(f"{MON} 08:00")) == 146        # 200 - 40 for the night - 14 already
+    st.update(pages_day=160, pages_band=146)
+    r = ap.check(st, at(f"{MON} 20:00"), Low())
+    assert r["state"] == "paused" and r["resume_at"] == at(f"{MON} 23:00")
+    st["resume_at"] = 0
+    assert ap.check(st, at(f"{MON} 23:30"), Low())["ok"]
+    assert ap.band_cap(st, at(f"{MON} 23:30")) == 40         # the night keeps its 40

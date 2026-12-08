@@ -125,7 +125,13 @@ def cap_today(st, now):
 
 
 def band_cap(st, now):
-    return max(1, round(cap_today(st, now) * band_of(now)[3]))
+    """This part's pages: its share of the day, but never so many that a later part loses its own share (pages
+    counted earlier in the day, e.g. before a restart, come out of this part, not out of the night)."""
+    cap, name = cap_today(st, now), band_of(now)[0]
+    names = [b[0] for b in BANDS]
+    later = sum(round(cap * b[3]) for b in BANDS[names.index(name) + 1:])
+    before = st.get("pages_day", 0) - (st.get("pages_band", 0) if st.get("band") == f"{day_key(now)}:{name}" else 0)
+    return max(1, min(round(cap * band_of(now)[3]), cap - later - before))
 
 
 def check(st, now, rnd=random):

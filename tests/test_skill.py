@@ -1286,7 +1286,24 @@ def test_a_throttled_feed_is_not_saved_and_pauses_the_run_like_the_daily_cap(tmp
 def test_the_queue_waits_on_the_daily_cap_instead_of_stopping_for_good():
     # the login/check stop stays first in the queue; the cap must just never be reported as a Facebook stop
     q = (Path(__file__).resolve().parents[1] / "scripts" / "queue.sh").read_text()
-    assert q.index("Спрях заради Facebook|") < q.index('grep -q "Дневният лимит"')
+    assert q.index("Спрях заради Facebook|") < q.index('grep -qE "Дневният лимит')
+
+
+def test_a_short_pause_inside_a_run_does_not_make_the_queue_run_the_brand_again():
+    # Dec 2026: Costa finished, but a "… спирам рунда" line from a short break made the queue start it from scratch
+    import re
+    import subprocess
+    q = (Path(__file__).resolve().parents[1] / "scripts" / "queue.sh").read_text()
+    pat = re.search(r'grep -qE "(Дневният лимит[^"]*)" "\$log"', q).group(1)
+    finished = ("   • 01:40:37 ⏸ Дневният лимит / темпо на акаунта: почивка между сесиите — пауза до 09.12 01:50; "
+                "спирам рунда\n   ⏸ пауза на акаунта до 01:50 (почивка между сесиите) — изчаквам и продължавам\n"
+                "Готово: {'locations': 179}\nEXIT=0\n")
+    for log, paused in ((finished, False),
+                        ("⏸ Дневният лимит / темпо на акаунта — спирам за днес; продължава с --resume.\n", True),
+                        ("⏸ Дневният лимит / ограничение от Facebook — спирам за днес; продължава с --resume.\n", True),
+                        ("⏸ Дневният лимит / темпо на акаунта: пауза до 07.12 07:00 (x) — не започвам.\n", True)):
+        r = subprocess.run(["grep", "-qE", pat], input=log.encode(), check=False)
+        assert (r.returncode == 0) is paused, log
     src = (Path(__file__).resolve().parents[1] / "fbreviews" / "pipeline.py").read_text()
     assert 'if after["stopped"] or sm.get("stop_reason") in ("login_required", "blocked")' in src
 
@@ -1418,7 +1435,24 @@ def test_the_queue_waits_on_the_account_pace_and_never_ends_on_a_hold():
     assert "00:15" not in q and "fbreviews pace wait" in q
     assert "exit 2" not in q and "fbreviews pace auto" in q   # a Facebook stop waits for a person, it never ends
     assert q.index("wait_pace\n    wait_ready") > 0          # checked before every start
-    assert q.index("Спрях заради Facebook|") < q.index('grep -q "Дневният лимит"')
+    assert q.index("Спрях заради Facebook|") < q.index('grep -qE "Дневният лимит')
+
+
+def test_a_short_pause_inside_a_run_does_not_make_the_queue_run_the_brand_again():
+    # Dec 2026: Costa finished, but a "… спирам рунда" line from a short break made the queue start it from scratch
+    import re
+    import subprocess
+    q = (Path(__file__).resolve().parents[1] / "scripts" / "queue.sh").read_text()
+    pat = re.search(r'grep -qE "(Дневният лимит[^"]*)" "\$log"', q).group(1)
+    finished = ("   • 01:40:37 ⏸ Дневният лимит / темпо на акаунта: почивка между сесиите — пауза до 09.12 01:50; "
+                "спирам рунда\n   ⏸ пауза на акаунта до 01:50 (почивка между сесиите) — изчаквам и продължавам\n"
+                "Готово: {'locations': 179}\nEXIT=0\n")
+    for log, paused in ((finished, False),
+                        ("⏸ Дневният лимит / темпо на акаунта — спирам за днес; продължава с --resume.\n", True),
+                        ("⏸ Дневният лимит / ограничение от Facebook — спирам за днес; продължава с --resume.\n", True),
+                        ("⏸ Дневният лимит / темпо на акаунта: пауза до 07.12 07:00 (x) — не започвам.\n", True)):
+        r = subprocess.run(["grep", "-qE", pat], input=log.encode(), check=False)
+        assert (r.returncode == 0) is paused, log
 
 
 def test_only_the_last_year_of_posts_is_kept_opened_and_reported(tmp_path):

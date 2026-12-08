@@ -109,7 +109,8 @@ PY
         continue
       fi
     fi
-    if grep -q "Дневният лимит" "$log"; then
+    # only the run's own end line: short pauses inside a run ("… спирам рунда") are waited out by the run itself
+    if grep -qE "Дневният лимит.*(спирам за днес|не започвам)" "$log"; then
       say "⏸ темпото на акаунта спря $brand — изчаквам и продължавам същия бранд"
       wait_pace
       tries=0

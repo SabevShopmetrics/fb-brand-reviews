@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 import re
 from pathlib import Path
 
@@ -38,6 +39,24 @@ def _count(data: dict) -> tuple[int, int]:
     return sum(len(p.get("reviews") or []) for p in pages), len(pages)
 
 
+COLLECTED_DIRS = ("results", "brand", "posts", "comments", "ads")
+
+
+def collected_at(run: Path) -> str | None:
+    """When data was last read from Facebook for this run: the newest file the agent saved (reviews, brand Pages,
+    posts…). Not report.json's generated_at, which every offline rebuild (finalize) moves to now."""
+    ws = run / "workspace" if (run / "workspace").is_dir() else run
+    newest = 0.0
+    for d in COLLECTED_DIRS:
+        if (ws / d).is_dir():
+            for f in (ws / d).glob("*.json"):
+                try:
+                    newest = max(newest, f.stat().st_mtime)
+                except OSError:
+                    pass
+    return datetime.fromtimestamp(newest, timezone.utc).isoformat(timespec="seconds") if newest else None
+
+
 def collect_runs(out_dir: Path) -> list[dict]:
     """One dataset per brand: its latest run with reviews (else the latest with any Page), newest brand first."""
     groups: dict[str, list[tuple[str, Path, dict, int, int]]] = {}
@@ -60,11 +79,12 @@ def collect_runs(out_dir: Path) -> list[dict]:
             continue
         sets.append({
             "key": key, "run": pick[1].name, "path": pick[1].relative_to(out).as_posix(), "data": pick[2],
+            "collected_at": collected_at(pick[1]) or pick[2].get("generated_at"),
             "runs": [{"run": r[1].name, "reviews": r[3],
                       "href": f"{r[1].relative_to(out).as_posix()}/report.html" if (r[1] / "report.html").exists() else None}
                      for r in runs if r[3] or r[4]],
         })
-    sets.sort(key=lambda s: s["data"].get("generated_at") or "", reverse=True)
+    sets.sort(key=lambda s: s["collected_at"] or "", reverse=True)   # "последно обновени": newest data first
     return sets
 
 

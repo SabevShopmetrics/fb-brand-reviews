@@ -283,3 +283,20 @@ def test_reviews_and_their_replies_get_english_next_to_the_original(tmp_path, mo
     calls.clear()
     asyncio.run(translate.translate_reviews([res], llm=llm, cache_path=tmp_path / "tr.json"))
     assert calls == []                                             # cached: a rerun costs nothing
+
+
+def test_dashboard_orders_brands_by_when_data_was_collected_not_by_report_rebuild(tmp_path):
+    import os
+    from fbreviews.html_report import collect_runs
+    for slug, ts, mtime, generated in [("old-data", "20261101-010101", 1_000_000_000, "2026-12-09T15:00:00+00:00"),
+                                       ("new-data", "20261102-010101", 1_700_000_000, "2026-12-01T10:00:00+00:00")]:
+        run = tmp_path / "bulgaria" / f"{slug}_{ts}"
+        (run / "workspace" / "results").mkdir(parents=True)
+        f = run / "workspace" / "results" / "a.json"
+        f.write_text("{}")
+        os.utime(f, (mtime, mtime))
+        (run / "report.json").write_text(json.dumps({"brand": slug, "generated_at": generated, "locations": [
+            {"location": {"name": "A", "url": "https://www.facebook.com/a"}, "reviews": [{"text": "x"}]}]}))
+    sets = collect_runs(tmp_path)
+    assert [s["key"] for s in sets] == ["new-data", "old-data"]   # the rebuilt-today report does not jump ahead
+    assert sets[0]["collected_at"].startswith("2023-11-14")

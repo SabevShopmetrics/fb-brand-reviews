@@ -121,7 +121,7 @@ button.b{background:var(--ink);color:var(--page);border:0;border-radius:8px;padd
 <main class="wrap" id="overview" hidden>
   <h2>Всички брандове <span class="note" id="ovMeta"></span></h2>
   <div class="ovbar"><input type="search" id="ovQ" placeholder="Търси бранд…" autocomplete="off" aria-label="търси бранд">
-    <select id="ovSort" aria-label="подреди"><option value="new">последно обновени</option><option value="az">по име</option><option value="revs">най-много ревюта</option><option value="locs">най-много локации</option><option value="low">най-ниски препоръки</option></select></div>
+    <select id="ovSort" aria-label="подреди"><option value="new">най-нови данни</option><option value="az">по име</option><option value="revs">най-много ревюта</option><option value="locs">най-много локации</option><option value="low">най-ниски препоръки</option></select></div>
   <div class="lc" id="ovCards"></div>
   <h2>Сравнение</h2>
   <div class="card tw"><table id="ovTable"></table></div>
@@ -533,7 +533,7 @@ selScope.onchange = () => { S.scope = selScope.value; draw(); };
 selPeriod.onchange = () => { S.period = +selPeriod.value; draw(); };
 ACT = (kind, val) => { if (kind === 'scope') { S.scope = val; fillScope(); } else if (kind === 'topic') { S.sec = 'complaints'; S.topic = val; } else if (kind === 'sec') S.sec = val;
   draw(); window.scrollTo({top: 0, behavior: 'smooth'}); };
-$('foot').textContent = `Данни: ${set.run || ''}/report.json · обновено ${when(D.generated_at)} · модел ${D.model || '—'}`;
+$('foot').textContent = `Данни: ${set.run || ''}/report.json · ${set.collected_at ? `данни от ${when(set.collected_at)} · ` : ''}отчет ${when(D.generated_at)} · модел ${D.model || '—'}`;
 document.title = `${D.brand} — Facebook`;
 fillScope();
 
@@ -778,13 +778,13 @@ function overviewAll() {
     locs: (a, b) => b.st.locs - a.st.locs, low: (a, b) => (a.st.share ?? 101) - (b.st.share ?? 101)}[by];
   if (cmpBy) rows.sort(cmpBy);
   $('ovMeta').textContent = `${SETS.length} бранда · ${fmt(rows.reduce((a, r) => a + r.st.locs, 0))} локации · ${fmt(rows.reduce((a, r) => a + r.st.got, 0))} ревюта`;
-  $('ovCards').innerHTML = rows.map(({s, st}) => `<div class="card loc" style="cursor:pointer" data-k="${esc(s.key)}"><div style="display:flex;gap:10px;align-items:center;justify-content:space-between"><div><div class="nm" style="font-size:15px">${esc(s.data.brand)}</div><div class="sub">${when(s.data.generated_at)}</div></div>
+  $('ovCards').innerHTML = rows.map(({s, st}) => `<div class="card loc" style="cursor:pointer" data-k="${esc(s.key)}"><div style="display:flex;gap:10px;align-items:center;justify-content:space-between"><div><div class="nm" style="font-size:15px">${esc(s.data.brand)}</div><div class="sub">${when(s.collected_at || s.data.generated_at)}</div></div>
       <div class="ring" style="--p:${st.share ?? 0};--c:var(${pctColor(st.share)})" data-tip="${esc(HELP_OV.ring)}"><span>${st.share == null ? '—' : st.share + '%'}</span></div></div>
       <div class="row"><div data-tip="${esc(HELP_OV.locs)}"><b>${st.locs}</b><span>локации</span></div><div data-tip="${esc(HELP_OV.revs)}"><b>${cmp(st.got)}</b><span>ревюта</span></div><div data-tip="${esc(HELP_OV.fol)}"><b>${st.followers ? cmp(st.followers) : '—'}</b><span>последователи</span></div></div>
       <div style="margin-top:10px">${st.topNeg ? `<span class="tag neg" data-tip="${esc(HELP_OV.topNeg)}">▼ ${esc(TOPIC[st.topNeg] || st.topNeg)}</span>` : ''}${st.signals ? `<span class="tag" data-tip="${esc(HELP_OV.signals)}">${st.signals} сигнала</span>` : ''}${st.posts ? `<span class="tag" data-tip="${esc(HELP_OV.posts)}">${fmt(st.posts)} поста</span>` : ''}</div></div>`).join('') || (q ? '<div class="empty">Няма бранд с това име.</div>' : '<div class="empty">Още няма извлечени брандове.</div>');
   document.querySelectorAll('#ovCards [data-k]').forEach(c => c.onclick = () => go(c.dataset.k));
-  $('ovTable').innerHTML = `<thead><tr><th>Бранд</th><th>Обновено</th><th class="n">Локации</th><th class="n">Ревюта FB</th><th class="n">Извлечени</th><th>Препоръчват</th><th class="n">С отговор</th><th class="n">Постове</th></tr></thead><tbody>${rows.map(({s, st}) => `<tr class="go" data-k="${esc(s.key)}">
-    <td><b style="font-weight:600">${esc(s.data.brand)}</b></td><td class="note">${when(s.data.generated_at)}</td><td class="n">${st.locs}</td><td class="n">${fmt(st.fb)}</td><td class="n">${fmt(st.got)}</td>
+  $('ovTable').innerHTML = `<thead><tr><th>Бранд</th><th>Данни от</th><th class="n">Локации</th><th class="n">Ревюта FB</th><th class="n">Извлечени</th><th>Препоръчват</th><th class="n">С отговор</th><th class="n">Постове</th></tr></thead><tbody>${rows.map(({s, st}) => `<tr class="go" data-k="${esc(s.key)}">
+    <td><b style="font-weight:600">${esc(s.data.brand)}</b></td><td class="note">${when(s.collected_at || s.data.generated_at)}</td><td class="n">${st.locs}</td><td class="n">${fmt(st.fb)}</td><td class="n">${fmt(st.got)}</td>
     <td>${meter(st.share, pctColor(st.share))}</td><td class="n">${st.got ? pct(st.replied, st.got) + '%' : '—'}</td><td class="n">${fmt(st.posts)}</td></tr>`).join('')}</tbody>`;
   document.querySelectorAll('#ovTable [data-k]').forEach(c => c.onclick = () => go(c.dataset.k));
 }

@@ -13,6 +13,8 @@
 #     (scripts/queue_ready.py), never burns through the brands with failed or lite runs
 # Start:  nohup zsh scripts/queue.sh > output/runs/queue.log 2>&1 &      Stop: touch output/QUEUE_STOP
 cd "$(dirname "$0")/.." || exit 1
+# the dashboard at http://127.0.0.1:8800/ comes up with the queue (scripts/serve.sh restarts it if it ever stops)
+pgrep -f "scripts/serve.sh" >/dev/null || (nohup zsh scripts/serve.sh >/dev/null 2>&1 &)
 Q="${1:-output/queue.txt}"
 say() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*"; }
 busy() { [ -f output/runs/current.pid ] && kill -0 "$(cat output/runs/current.pid)" 2>/dev/null; }

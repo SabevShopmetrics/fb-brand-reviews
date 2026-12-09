@@ -261,7 +261,9 @@ cp .env.example .env
 
 **Табло на всички брандове:** `output/index.html` — по един таб за всеки извлечен досега бранд (последното му
 пускане с данни) + таб „Всички“ със сравнение. Обновява се само след всеки рунд и всяко пускане; ръчно:
-`.venv/bin/python -m fbreviews dashboard`.
+`.venv/bin/python -m fbreviews dashboard`. Отваря се на **http://127.0.0.1:8800/** (само на този компютър): сървърът
+`scripts/serve.sh` тръгва заедно с опашката и се рестартира сам, ако спре; ръчно:
+`nohup zsh scripts/serve.sh >/dev/null 2>&1 &`.
 
 Статуси на локация: `ok`, `partial` (заредени са по-малко ревюта, отколкото показва страницата — бележката казва колко), `no_reviews`, `reviews_disabled`, `login_required`, `blocked`, `not_found`, `error`.
 При `login_required` / `blocked` изпълнението спира (за да не се рискува акаунтът) — оправете в OpenWork и `--resume`.

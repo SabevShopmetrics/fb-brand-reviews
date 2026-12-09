@@ -212,6 +212,30 @@ def write_excel(report: BrandReport, path: Path) -> None:
     if rows:
         _sheet(wb, "Коментари", ["Страница", "Пост №", "Пост (откъс)", "Автор", "Коментар", "Дата", "Ниво",
                                  "От страницата", "Намерение", "Тон"], rows, [28, 7, 40, 22, 60, 12, 6, 10, 12, 11])
+    # every photo / video cover the model described: the brand-important ones first, then newest first
+    kinds = {"logo": "лого", "new_location": "нов обект", "storefront": "фасада / обект", "menu": "меню / цени",
+             "promo": "промоция", "product": "продукт", "event": "събитие", "food": "храна / напитки", "people": "хора",
+             "staff": "персонал", "interior": "интериор", "other": "друго"}
+    rows = []
+    for loc in every:
+        for p in loc.posts:
+            for n, im in enumerate(p.images):
+                if im.get("description"):
+                    media = "видео (корица)" if p.type in ("reel", "video") and n == 0 else "снимка"
+                    rows.append([label(loc), p.date_full, media, "пост", kinds.get(im.get("kind"), im.get("kind")),
+                                 yn[bool(im.get("important"))], im["description"], (p.text or "")[:200],
+                                 im.get("file") or "", p.permalink])
+            for c in p.comments_list or []:
+                for im in c.images:
+                    if im.get("description"):
+                        rows.append([label(loc), c.date_text, "снимка", "коментар", kinds.get(im.get("kind"), im.get("kind")),
+                                     yn[bool(im.get("important"))], im["description"], (c.text or "")[:200],
+                                     im.get("file") or "", p.permalink])
+    if rows:
+        rows.sort(key=lambda r: r[5] != yn[True])   # stable: within each group the post order (newest first) stays
+        _sheet(wb, "Снимки и видеа", ["Страница", "Дата", "Вид", "От", "Категория", "Важна за бранда", "Описание",
+                                      "Текст на поста / коментара", "Запазен файл", "Линк"],
+               rows, [28, 22, 14, 10, 16, 10, 40, 60, 30, 40])
     rows = [[label(loc), a.started, a.status, a.creatives, a.advertiser, a.text, a.cta, a.link, a.library_id]
             for loc in every for a in loc.ads]
     if rows:

@@ -31,7 +31,8 @@ MAX_SIDE = 768            # the copy sent to the model
 FETCH_TIMEOUT = 20
 CACHE_FILE, MEDIA_DIR = "media_cache.json", "media"
 
-SYSTEM = """You look at ONE photo from a Facebook post or comment about the brand "{brand}". Return only JSON:
+SYSTEM = """You look at ONE photo from a Facebook post or comment about the brand "{brand}" (for a video or reel: its
+cover frame — describe what the video shows). Return only JSON:
 {{"important": true|false, "kind": "{kinds}", "description": "2-5 words in Bulgarian"}}
 important = true only when the photo says something about the brand itself: its logo or a new look, a new or
 reopened location / storefront, a menu or price list, a promotion poster or offer, a new product, a brand event.

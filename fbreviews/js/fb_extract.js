@@ -769,6 +769,10 @@ window.__fbx = (function () {
       var p = n.parentElement;
       while (p && p !== main && !p.querySelector('[data-ad-rendering-role="like_button"],[data-ad-rendering-role="comment_button"]')) p = p.parentElement;
       if (!p || p === main || out.indexOf(p) >= 0) return;
+      // a name with no buttons of its own (the "Featured" header above the timeline) climbs to the box holding the
+      // whole feed: a box with more than one post's buttons is not a post (it hid all 25 posts of Kaufland Bulgaria)
+      if (p.querySelectorAll('[data-ad-rendering-role="like_button"]').length > 1 ||
+          p.querySelectorAll('[data-ad-rendering-role="comment_button"]').length > 1) return;
       out.push(p);
     });
     return out.filter(function (p) { return !out.some(function (q) { return q !== p && q.contains(p); }); });
@@ -869,6 +873,20 @@ window.__fbx = (function () {
                /събитие|event/i.test(head) ? 'event' : links.some(function (h) { return /l\.facebook\.com\/l\.php/.test(h); }) ? 'link' : 'text';
     var reactions = lab(/^(?:харесване|всички реакции|like|all reactions)[:\s]+([\d.,]+\s*(?:хил\.|млн\.|[KkMm])?)/i);
     if (reactions == null) { var rl = lines.filter(function (l) { return /^[\d.,]+\s*(хил\.|млн\.|[KkMm])?$/.test(l); })[0]; reactions = rl ? num(rl) : null; }
+    var images = contentImages(A);
+    if (fresh) {
+      // the new layout has one label per reaction kind ("Like: 8 people", "Love: 1 person"): all of them together
+      var sum = 0, kinds = 0;
+      Array.prototype.forEach.call(A.querySelectorAll('[aria-label]'), function (e) {
+        if (e.closest('[role="article"]')) return;   // a comment's reactions are not the post's
+        var m = (e.getAttribute('aria-label') || '').match(/^[^\s:,]+:\s*([\d.,]+\s*(?:хил\.|млн\.|[KkMm])?)\s*(?:people|person|души|човек)/i);
+        if (m) { sum += num(m[1]) || 0; kinds++; }
+      });
+      if (kinds) reactions = sum;
+      // its photo links stay "?__cft__" until hovered: a post that shows photos is a photo / album post
+      if (type === 'text' && images.length) type = images.length > 1 ? 'album' : 'photo';
+      if ((type === 'photo' || type === 'album') && !photos) photos = images.length;
+    }
     return {
       permalink: perma ? cleanLink(perma) : null, date_full: date_full, text: text, type: type, photos: photos,
       reactions: reactions,
@@ -876,7 +894,7 @@ window.__fbx = (function () {
       shares: lab(/,\s*([\d.,]+\s*(?:хил\.|млн\.|[KkMm])?)\s*(споделян|share)/i) || 0,
       views: num((t.match(/([\d.,]+\s*(хил\.|млн\.|[KkMm])?)\s*(гледания|показвания|views|plays)/i) || [])[0]),
       header: head.slice(0, 200),
-      images: contentImages(A)
+      images: images
     };
   }
 
@@ -893,6 +911,14 @@ window.__fbx = (function () {
       var w = Math.max(im.naturalWidth || 0, im.width || 0, r.width || 0), h = Math.max(im.naturalHeight || 0, im.height || 0, r.height || 0);
       if (w < 120 || h < 120) return;
       if (out.indexOf(src) < 0) out.push(src);
+    });
+    // a video / reel: its cover frame (the poster) is what the model describes
+    Array.prototype.forEach.call(el.querySelectorAll('video[poster]'), function (v) {
+      if (!v.getAttribute || !v.closest) return;
+      var owner = v.closest('[role="article"]');
+      if (owner !== el && !(owner === null && el.getAttribute('role') !== 'article')) return;
+      var src = v.getAttribute('poster') || '';
+      if (/scontent|fbcdn/.test(src) && out.indexOf(src) < 0) out.unshift(src);
     });
     return out.slice(0, 10);
   }

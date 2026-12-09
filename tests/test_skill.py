@@ -1489,7 +1489,7 @@ def test_the_helpers_drop_posts_older_than_the_cut_off(tmp_path):
 
 def test_the_extractor_reads_the_photos_of_posts_and_comments():
     js = (Path(__file__).resolve().parents[1] / "fbreviews" / "js" / "fb_extract.js").read_text()
-    assert "function contentImages(el)" in js and "images: contentImages(A)" in js and "images: contentImages(a)" in js
+    assert "function contentImages(el)" in js and "var images = contentImages(A)" in js and "video[poster]" in js and "images: contentImages(a)" in js
 
 
 def test_photos_are_described_and_only_the_brand_ones_are_saved(tmp_path, monkeypatch):

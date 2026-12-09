@@ -300,3 +300,23 @@ def test_dashboard_orders_brands_by_when_data_was_collected_not_by_report_rebuil
     sets = collect_runs(tmp_path)
     assert [s["key"] for s in sets] == ["new-data", "old-data"]   # the rebuilt-today report does not jump ahead
     assert sets[0]["collected_at"].startswith("2023-11-14")
+
+
+def test_excel_lists_every_described_photo_and_video_cover_important_first(tmp_path):
+    from fbreviews.models import Post, PostComment
+    reel = Post(type="reel", text="Коледна реклама", permalink="https://www.facebook.com/reel/1",
+                images=[{"url": "https://scontent.x/poster.jpg", "description": "семейство на трапеза", "kind": "promo",
+                         "important": True, "file": "media/a.jpg"}],
+                comments_list=[PostComment(author="X", text="супер", images=[
+                    {"url": "https://scontent.x/c.jpg", "description": "чаша кафе", "kind": "food"}])])
+    photo = Post(type="photo", text="Нов обект", images=[{"url": "https://scontent.x/p.jpg", "description": "лого"},
+                                                         {"url": "https://scontent.x/q.jpg"}])   # not described: left out
+    res = LocationResult(location=LocationPage(name="Kaufland", url="https://www.facebook.com/k"), status="ok",
+                         posts=[photo, reel])
+    write_excel(BrandReport(brand="Kaufland", locations=[res]), tmp_path / "r.xlsx")
+    ws = load_workbook(tmp_path / "r.xlsx")["Снимки и видеа"]
+    rows = [[c.value for c in r] for r in ws.iter_rows(min_row=2) if r[0].value]
+    rows = [r for r in rows if r[6]]
+    assert [(r[2], r[3], r[5], r[6]) for r in rows] == [("видео (корица)", "пост", "да", "семейство на трапеза"),
+                                                        ("снимка", "пост", "не", "лого"),
+                                                        ("снимка", "коментар", "не", "чаша кафе")]

@@ -192,6 +192,13 @@ button.b{background:var(--ink);color:var(--page);border:0;border-radius:8px;padd
     </div>
     <div class="card" style="margin-top:12px"><h3>Снимки <span>моделът описва всяка с 2–5 думи; важните за бранда са запазени</span></h3>
       <div id="photoKinds"></div><div id="photoGal" class="gal"></div></div>
+    <div class="card" style="margin-top:12px"><h3>Всички снимки и видеа <span>описанието на модела за всяка, най-новите отгоре; при видео — кадърът от корицата</span></h3>
+      <div class="filters" style="margin:8px 0"><input id="mQ" type="search" placeholder="Търси в описанията…" aria-label="търси в описанията">
+        <select id="mKind" aria-label="вид"><option value="">Всички видове</option></select>
+        <select id="mSrc" aria-label="източник"><option value="">Снимки и видеа</option><option value="снимка">Само снимки</option><option value="видео">Само видеа</option></select>
+        <label><input type="checkbox" id="mImp"> Само важните за бранда</label></div>
+      <div class="note" id="mCount"></div><div id="mList" class="list"></div>
+      <div style="text-align:center;margin-top:12px"><button class="b" id="mMore">Още</button></div></div>
   </section>
 
   <section data-s="community" hidden>
@@ -668,7 +675,7 @@ function content(sl, M, base) {
     ['Последователи', cmp(M.followers), '', ''],
   ]);
   const posts = sl.posts;
-  if (!posts.length) { ['chPostM', 'chPostT', 'chPostF', 'postTop', 'photoKinds'].forEach(id => none($(id), 'Няма извлечени постове за този обхват')); $('photoGal').innerHTML = ''; return; }
+  if (!posts.length) { ['chPostM', 'chPostT', 'chPostF', 'postTop', 'photoKinds'].forEach(id => none($(id), 'Няма извлечени постове за този обхват')); $('photoGal').innerHTML = ''; mediaList([]); return; }
   columns($('chPostM'), monthsRange(monthsOf(posts), S.period || 24), [{key: 'n', label: 'постове', color: '--s1'}], byMonth(posts, () => 'n'));
   const grp = k => { const g = {}; posts.forEach(x => { const v = x[k] || 'other'; g[v] = g[v] || {n: 0, e: 0}; g[v].n++; g[v].e += x._eng; }); return Object.entries(g).sort((a, b) => b[1].n - a[1].n); };
   const bars = (el, arr, names) => { const best = Math.max(...arr.map(([, v]) => v.e / v.n));
@@ -684,8 +691,13 @@ function content(sl, M, base) {
 const PKIND = {logo: 'лого', new_location: 'нов обект', storefront: 'фасада / обект', menu: 'меню / цени', promo: 'промоция',
   product: 'продукт', event: 'събитие', food: 'храна / напитки', people: 'хора', staff: 'персонал', interior: 'интериор', other: 'друго'};
 function photos(posts, comments) {
-  const all = posts.flatMap(x => (x.images || []).map(i => ({...i, _link: x.permalink, _date: x._date, _from: 'пост'})))
-    .concat(comments.flatMap(c => (c.images || []).map(i => ({...i, _link: c._post && c._post.permalink, _date: c._date, _from: 'коментар'}))));
+  // a video / reel's first image is its cover frame (the extractor puts the poster first)
+  const isVid = x => x.type === 'reel' || x.type === 'video';
+  const all = posts.flatMap(x => (x.images || []).map((i, n) => ({...i, _link: x.permalink, _date: x._date, _from: 'пост', _page: x._page,
+      _media: isVid(x) && n === 0 ? 'видео' : 'снимка', _post: x.summary || (x.text || '').slice(0, 120)})))
+    .concat(comments.flatMap(c => (c.images || []).map(i => ({...i, _link: c._post && c._post.permalink, _date: c._date, _from: 'коментар',
+      _page: c._post && c._post._page, _media: 'снимка', _post: (c.text || '').slice(0, 120)}))));
+  mediaList(all.filter(i => i.description));
   const seen = all.filter(i => i.description);
   if (!seen.length) { none($('photoKinds'), all.length ? `${fmt(all.length)} снимки — още не са описани от модела` : 'Няма снимки в постовете за този обхват'); $('photoGal').innerHTML = ''; return; }
   const k = {}; seen.forEach(i => k[i.kind || 'other'] = (k[i.kind || 'other'] || 0) + 1);
@@ -693,6 +705,28 @@ function photos(posts, comments) {
   hbars($('photoKinds'), Object.entries(k).sort((a, b) => b[1] - a[1]).map(([kk, n]) => ({label: PKIND[kk] || kk, v: n, text: String(n), tip: `${PKIND[kk] || kk}: ${n} снимки\nнапр. „${esc((seen.find(i => (i.kind || 'other') === kk) || {}).description || '')}“`, color: imp.some(i => i.kind === kk) ? '--s1' : '--axis'})), '--axis');
   $('photoGal').innerHTML = imp.length ? imp.slice(0, 48).map(i => `<figure><a href="${esc(i._link || i.file)}" target="_blank" rel="noopener"><img src="${esc(i.file)}" alt="${esc(i.description)}" loading="lazy" onerror="this.closest('figure').remove()"></a><figcaption>${esc(i.description)} · ${esc(PKIND[i.kind] || i.kind)} · ${esc(i._from)}${i._date ? ' · ' + dstr(i._date) : ''}</figcaption></figure>`).join('')
     : '<div class="note">Няма снимки, важни за бранда (лого, нов обект, меню, промоция) — останалите са само описани.</div>';
+}
+
+// every described photo and video cover, newest first: searchable, by kind, only the brand-important ones
+function mediaList(seen) {
+  const kinds = [...new Set(seen.map(i => i.kind || 'other'))];
+  $('mKind').innerHTML = '<option value="">Всички видове</option>' + kinds.map(k => `<option value="${esc(k)}">${esc(PKIND[k] || k)}</option>`).join('');
+  let shown = 60;
+  const render = () => {
+    const q = $('mQ').value.trim().toLowerCase(), kd = $('mKind').value, src = $('mSrc').value, imp = $('mImp').checked;
+    const cur = seen.filter(i => (!kd || (i.kind || 'other') === kd) && (!src || i._media === src) && (!imp || i.important)
+      && (!q || [i.description, i._post, PKIND[i.kind]].join(' ').toLowerCase().includes(q))).sort((a, b) => (b._date || 0) - (a._date || 0));
+    $('mCount').textContent = seen.length ? `${fmt(cur.length)} от ${fmt(seen.length)} описани` : '';
+    $('mList').innerHTML = cur.slice(0, shown).map(i => item(`${dstr(i._date) || ''}<br>${esc(i._page ? shortName(i._page) : '')}`,
+      `${i.file ? `<img src="${esc(i.file)}" alt="" loading="lazy" style="width:44px;height:44px;object-fit:cover;border-radius:6px;float:left;margin-right:8px" onerror="this.remove()">` : ''}`
+      + `<b style="font-weight:600">${esc(i.description)}</b> <span class="tag">${esc(PKIND[i.kind] || i.kind || '')}</span>`
+      + `<span class="tag">${esc(i._media)} · ${esc(i._from)}</span>${i.important ? '<span class="tag neg">важна за бранда</span>' : ''}`
+      + (i._post ? `<br><span class="note" style="margin:0">${esc(i._post)}</span>` : ''), i._link)).join('') || '<div class="empty">Няма описани снимки и видеа за този обхват.</div>';
+    $('mMore').style.display = cur.length > shown ? '' : 'none';
+  };
+  ['mKind', 'mSrc', 'mImp'].forEach(id => $(id).onchange = () => { shown = 60; render(); });
+  $('mQ').oninput = () => { shown = 60; render(); }; $('mMore').onclick = () => { shown += 60; render(); };
+  render();
 }
 
 /* ОБЩНОСТ — what people write under the posts */

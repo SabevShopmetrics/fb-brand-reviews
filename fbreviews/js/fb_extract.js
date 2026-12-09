@@ -69,19 +69,18 @@ window.__fbx = (function () {
     });
   }
 
-  // Dec 2026: review units have neither aria-posinset nor role=article ([role=article] is left only on comments);
-  // a review is the nearest [data-virtualized] box around its message.
+  // Dec 2026: review units have neither aria-posinset nor role=article ([role=article] is left only on comments).
+  // Each review is a [data-virtualized] box of the list — also one with no text ("X recommends Y" only, no message
+  // box: 11 of the 15 on Kaufland Sandanski) and an empty placeholder still loading.
   function newLayoutReviewEls() {
     var root = document.querySelector('[role="main"]');
     if (!root) return [];
-    var out = [];
-    Array.prototype.forEach.call(root.querySelectorAll('[data-ad-rendering-role="story_message"]'), function (m) {
-      if (m.closest('[role="article"]')) return;
-      var p = m.parentElement;
-      while (p && p !== root && !p.hasAttribute('data-virtualized')) p = p.parentElement;
-      if (p && p !== root && out.indexOf(p) < 0 && notChat(p)) out.push(p);
+    return Array.prototype.filter.call(root.querySelectorAll('[data-virtualized]'), function (u) {
+      if (u.closest('[role="article"]') || !notChat(u)) return false;
+      if (u.parentElement && u.parentElement.closest('[data-virtualized]')) return false;   // the outer box only
+      var t = (u.innerText || '').slice(0, 400);
+      return !t.trim() || F.re.POS.test(t) || F.re.NEG.test(t);
     });
-    return out;
   }
   function isNewReview(P) { return P.getAttribute('role') !== 'article' && !P.hasAttribute('aria-posinset'); }
 
@@ -240,6 +239,8 @@ window.__fbx = (function () {
       if (cm) commentCount = parseInt(cm[1], 10);
     }
     if (text) text = text.replace(/\s*(вижте по-малко|виж по-малко|see less|вижте превода|see translation)\s*$/i, '').trim();
+    // the new layout pads units with hidden "Facebook" lines: a review with no message has no text
+    if (text) text = text.split('\n').filter(function (l) { return !/^\s*facebook\s*$/i.test(l); }).join('\n').trim() || null;
     // Extra details shown on the review itself: exact date-time, tags ("Kid friendly · Fast delivery"), reactions,
     // photos. Read from the review's own lines (comments excluded).
     var plines = [];

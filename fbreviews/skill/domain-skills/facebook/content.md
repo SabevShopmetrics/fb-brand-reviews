@@ -20,6 +20,12 @@ for p in fb_progress()['posts_todo']:
         break
 ```
 
+A Page with **0 posts** is a normal result (many store Pages never post): do not investigate it, do not read the
+timeline with your own JavaScript and do not write an extractor override for posts. Since Dec 2026 Facebook draws
+Page posts without `role=article` and shows a post's date and link only while the mouse rests on its timestamp;
+`fb_extract_posts` already handles that (it moves the mouse there for each post), so a few minutes per Page is
+expected. Go on to the next Page.
+
 ## Phase 4 — comments under the posts (repeat the cell)
 ```python
 r = fb_extract_comments()

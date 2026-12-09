@@ -415,6 +415,16 @@ def adopt_mirror_parents(ws: Path, country: str | None = None, progress=print) -
         brands.append({"name": h, "url": url, "scope": scope, "found_by": "store_pages"})
         added.append(url)
         progress(f"Постовете на {n} локации са на страницата facebook.com/{h} — добавям я като страница на бранда")
+    if added and scope:
+        # the brand's own Page in this country is known now: a worldwide Page (Kaufland: facebook.com/kaufland, German)
+        # is another market, as when the search finds a country Page (fb_add_brand_pages)
+        world = [b for b in brands if str(b.get("scope") or "").strip().lower() in ("global", "world", "international")]
+        for b in world:
+            brands.remove(b)
+            saved = ws / "brand" / f"{fburl_slug(b.get('url', ''))}.json"
+            if saved.exists():   # "_" = left out: not a content Page, not in the report
+                saved.replace(saved.with_name("_" + saved.name))
+            progress(f"Световната страница {b.get('name') or b.get('url')} не е за {country} — махам я от бранда")
     if added:
         (ws / "brand_pages.json").write_text(json.dumps(brands, ensure_ascii=False, indent=1))
     return added

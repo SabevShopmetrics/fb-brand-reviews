@@ -1527,3 +1527,55 @@ def test_photos_are_described_and_only_the_brand_ones_are_saved(tmp_path, monkey
     media.attach([r], run)
     assert r.posts[0].images[0]["file"].startswith("media/") and r.posts[0].images[0]["kind"] == "logo"
     assert r.posts[0].images[1]["description"] == "кафе и кроасан с масло" and "file" not in r.posts[0].images[1]
+
+
+def test_the_country_page_found_from_store_posts_replaces_a_worldwide_brand_page(tmp_path):
+    # Kaufland България: the search gave facebook.com/kaufland (worldwide, German); the stores show kaufland.bulgaria
+    from fbreviews.pipeline import _content_pages, adopt_mirror_parents
+    ws = tmp_path / "ws"
+    (ws / "posts").mkdir(parents=True)
+    (ws / "brand").mkdir()
+    (ws / "brand_pages.json").write_text(json.dumps([{"name": "Kaufland", "url": "https://www.facebook.com/kaufland",
+                                                      "scope": "global"}]))
+    (ws / "brand" / "kaufland.json").write_text(json.dumps({"status": "summary_only", "location": {
+        "name": "Kaufland", "url": "https://www.facebook.com/kaufland"}}))
+    locs = [{"name": f"Kaufland {c}", "url": f"https://www.facebook.com/Kaufland{c}"} for c in ("Yambol", "Varna")]
+    (ws / "locations.json").write_text(json.dumps(locs))
+    for c in ("Yambol", "Varna"):
+        (ws / "posts" / f"kaufland{c.lower()}.json").write_text(json.dumps({"url": f"https://www.facebook.com/Kaufland{c}", "posts": [
+            {"permalink": f"https://www.facebook.com/kaufland.bulgaria/posts/pfbid0{c}{i}"} for i in range(5)]}))
+    assert adopt_mirror_parents(ws, "Bulgaria", progress=lambda *_: None) == ["https://www.facebook.com/kaufland.bulgaria"]
+    assert [b["url"] for b in json.loads((ws / "brand_pages.json").read_text())] == ["https://www.facebook.com/kaufland.bulgaria"]
+    assert list(_content_pages(ws)) == ["kaufland-bulgaria"]
+
+
+def test_new_timeline_layout_reads_each_post_s_date_by_resting_the_mouse_on_it(tmp_path, monkeypatch):
+    # Dec 2026: posts without role=article; the date / link show only on hover (tooltip + filled-in link)
+    m, _ = load_helpers(tmp_path)
+    targets = [{"id": "a", "x": 100, "y": 200}, {"id": "b", "x": 100, "y": 600}]
+    seen, moves, tip = [], [], {"open": True}
+
+    def run(expr):
+        seen.append(expr)
+        if expr == '__fbx.stampTarget("post")':
+            return targets.pop(0) if targets else None
+        if expr == "__fbx.stampTip()":
+            was, tip["open"] = tip["open"], False   # the last tooltip closes after one check
+            return "Monday, December 7, 2026 at 9:00 AM" if was else ""
+        if expr.startswith("__fbx.readStamp("):
+            return {"ok": True}
+        return None
+
+    class H:
+        @staticmethod
+        def cdp(method, **kw):
+            moves.append((method, kw["x"], kw["y"]))
+            tip["open"] = kw["x"] != 2.0   # resting on a stamp opens its tooltip; moving away closes it
+
+    m._run = run
+    monkeypatch.setitem(sys.modules, "browser_harness.helpers", H)
+    monkeypatch.setattr(m.time, "sleep", lambda s: None)
+    assert m._stamp_posts() == 2
+    assert [mv[1:] for mv in moves] == [(100.0, 200.0), (2.0, 2.0), (100.0, 600.0), (2.0, 2.0)]
+    i_tip, i_move = seen.index("__fbx.stampTip()"), seen.index('__fbx.readStamp("a", false)')
+    assert i_tip < i_move   # waited for the old tooltip to close before reading the first stamp

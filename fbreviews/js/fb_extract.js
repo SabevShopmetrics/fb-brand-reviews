@@ -61,11 +61,29 @@ window.__fbx = (function () {
       var units = Array.prototype.slice.call(roots[r].querySelectorAll(F.sel.unit)).filter(notChat);
       if (units.length) return units;
     }
+    var fresh = newLayoutReviewEls();
+    if (fresh.length) return fresh;
     var arts = Array.prototype.slice.call(document.querySelectorAll(F.sel.article)).filter(notChat);
     return arts.filter(function (a) {
       return !F.isCommentEl(a) && !(a.parentElement && a.parentElement.closest('[role="article"]'));
     });
   }
+
+  // Dec 2026: review units have neither aria-posinset nor role=article ([role=article] is left only on comments);
+  // a review is the nearest [data-virtualized] box around its message.
+  function newLayoutReviewEls() {
+    var root = document.querySelector('[role="main"]');
+    if (!root) return [];
+    var out = [];
+    Array.prototype.forEach.call(root.querySelectorAll('[data-ad-rendering-role="story_message"]'), function (m) {
+      if (m.closest('[role="article"]')) return;
+      var p = m.parentElement;
+      while (p && p !== root && !p.hasAttribute('data-virtualized')) p = p.parentElement;
+      if (p && p !== root && out.indexOf(p) < 0 && notChat(p)) out.push(p);
+    });
+    return out;
+  }
+  function isNewReview(P) { return P.getAttribute('role') !== 'article' && !P.hasAttribute('aria-posinset'); }
 
   function commentSet(P) {
     var set = new Set();
@@ -232,8 +250,9 @@ window.__fbx = (function () {
         plines.push(all[q]);
       }
     })();
-    var dateFull = null;
-    for (var d = 0; d < Math.min(plines.length, 8); d++) {
+    var dateFull = P.getAttribute('data-fbx-date') || null;
+    if (P.getAttribute('data-fbx-href')) permalink = P.getAttribute('data-fbx-href');
+    for (var d = 0; d < Math.min(plines.length, 8) && !dateFull; d++) {
       if (/^(понеделник|вторник|сряда|четвъртък|петък|събота|неделя|monday|tuesday|wednesday|thursday|friday|saturday|sunday),\s/i.test(plines[d])) { dateFull = plines[d]; break; }
     }
     var tags = [];
@@ -281,26 +300,34 @@ window.__fbx = (function () {
   // every review seen in window.__fbxAcc (keyed by permalink), so nothing is lost.
   function keyOf(r) { return r.permalink || ((r.reviewer || '') + '|' + (r.text || '').slice(0, 80)); }
   function accumulate(opts) {
+    window.__fbxRevOpts = opts || window.__fbxRevOpts || {};
     var acc = window.__fbxAcc || (window.__fbxAcc = { order: [], map: {} });
     var ps = F.posts();
-    for (var i = 0; i < ps.length; i++) {
-      if (!txt(ps[i])) continue;
-      var r;
-      try { r = F.parsePost(ps[i], opts); } catch (e) { continue; }
-      if (!r.text && !r.reviewer) continue;
-      var k = F.keyOf(r), old = acc.map[k];
-      if (!old) { acc.order.push(k); acc.map[k] = r; continue; }
-      // keep the richer replies: more of them, or the same ones with longer (expanded) text
-      var tl = function (rs) { return (rs || []).reduce(function (n, c) { return n + (c.text || '').length; }, 0); };
-      if ((r.replies || []).length > (old.replies || []).length ||
-          ((r.replies || []).length === (old.replies || []).length && tl(r.replies) > tl(old.replies))) old.replies = r.replies;
-      if (r.text && (!old.text || r.text.length > old.text.length)) old.text = r.text;
-      if (old.comment_count == null && r.comment_count != null) old.comment_count = r.comment_count;
-      if (old.reactions == null && r.reactions != null) old.reactions = r.reactions;
-      if (!old.date_full && r.date_full) old.date_full = r.date_full;
-      if ((r.tags || []).length > (old.tags || []).length) old.tags = r.tags;
-      if ((r.photos || 0) > (old.photos || 0)) old.photos = r.photos;
-    }
+    for (var i = 0; i < ps.length; i++) addReview(ps[i], opts, acc);
+    return acc;
+  }
+  // one review read right after its date was hovered (new layout): Facebook empties it soon after it scrolls away
+  function accumulateReview(P) {
+    return addReview(P, window.__fbxRevOpts || {}, window.__fbxAcc || (window.__fbxAcc = { order: [], map: {} }));
+  }
+  function addReview(P, opts, acc) {
+    if (!txt(P)) return acc;
+    if (isNewReview(P) && !P.hasAttribute('data-fbx-stamped')) return acc;   // hover first (stampTarget)
+    var r;
+    try { r = F.parsePost(P, opts); } catch (e) { return acc; }
+    if (!r.text && !r.reviewer) return acc;
+    var k = F.keyOf(r), old = acc.map[k];
+    if (!old) { acc.order.push(k); acc.map[k] = r; return acc; }
+    // keep the richer replies: more of them, or the same ones with longer (expanded) text
+    var tl = function (rs) { return (rs || []).reduce(function (n, c) { return n + (c.text || '').length; }, 0); };
+    if ((r.replies || []).length > (old.replies || []).length ||
+        ((r.replies || []).length === (old.replies || []).length && tl(r.replies) > tl(old.replies))) old.replies = r.replies;
+    if (r.text && (!old.text || r.text.length > old.text.length)) old.text = r.text;
+    if (old.comment_count == null && r.comment_count != null) old.comment_count = r.comment_count;
+    if (old.reactions == null && r.reactions != null) old.reactions = r.reactions;
+    if (!old.date_full && r.date_full) old.date_full = r.date_full;
+    if ((r.tags || []).length > (old.tags || []).length) old.tags = r.tags;
+    if ((r.photos || 0) > (old.photos || 0)) old.photos = r.photos;
     return acc;
   }
 
@@ -318,6 +345,8 @@ window.__fbx = (function () {
     var total = F.reviewTotal();
     var want = total ? Math.min(max, total) : max;
     var expanded = 0, c = 0, reason = null;
+    var ps0 = F.posts(), freshLayout = ps0.length && isNewReview(ps0[0]);
+    if (freshLayout) steps = 1;   // the helpers read each review's date (hover) between screens
     for (var i = 0; i < steps; i++) {
       // Expand "Вижте повече" on what is in view now and read it BEFORE scrolling on: Facebook empties reviews
       // that leave the viewport, so an expansion read one step later is lost.
@@ -326,7 +355,7 @@ window.__fbx = (function () {
       var ps = F.posts();
       var firstEmpty = ps.filter(function (p) { return !txt(p); })[0];
       var target = firstEmpty || ps[ps.length - 1];
-      if (target) target.scrollIntoView({ block: 'center' });
+      if (target && !freshLayout) target.scrollIntoView({ block: 'center' });
       window.scrollBy(0, Math.round(window.innerHeight * 0.8));
       await sleep(firstEmpty ? delay * 2 : delay);   // a placeholder is still loading: give it time
       var clicked = F.clickExpanders();
@@ -720,22 +749,100 @@ window.__fbx = (function () {
   function pagePostEls() {
     var main = document.querySelector('[role="main"]');
     if (!main) return [];
-    return Array.prototype.filter.call(main.querySelectorAll('[role="article"]'), function (a) {
+    var arts = Array.prototype.filter.call(main.querySelectorAll('[role="article"]'), function (a) {
       return !(a.parentElement && a.parentElement.closest('[role="article"]')) && !F.isCommentEl(a);
     });
+    // the new layout wins when present: its [role=article] boxes are comments (some not labelled as such)
+    var fresh = newLayoutPostEls(main);
+    return fresh.length ? fresh : arts;
+  }
+
+  // Dec 2026: Page timelines render posts without role=article (and without a feed); [role=article] is left only on
+  // comments. A post is then the smallest box around its author line that also holds the post's own like button.
+  function newLayoutPostEls(main) {
+    var out = [];
+    Array.prototype.forEach.call(main.querySelectorAll('[data-ad-rendering-role="profile_name"]'), function (n) {
+      if (n.closest('[role="article"]')) return;
+      var p = n.parentElement;
+      while (p && p !== main && !p.querySelector('[data-ad-rendering-role="like_button"],[data-ad-rendering-role="comment_button"]')) p = p.parentElement;
+      if (!p || p === main || out.indexOf(p) >= 0) return;
+      out.push(p);
+    });
+    return out.filter(function (p) { return !out.some(function (q) { return q !== p && q.contains(p); }); });
+  }
+  function isNewUnit(A) { return A.getAttribute('role') !== 'article'; }
+
+  // In that layout the date is scrambled into single letters and the link stays empty until the mouse rests on the
+  // timestamp: then Facebook shows the full date in a tooltip and fills in the post's link (what a person sees on
+  // hover). The helpers move the mouse there (stampTarget -> mouse -> readStamp) before a post is collected.
+  var STAMP_LINK = /\/posts\/|\/reel\/|\/videos\/|story_fbid=|\/permalink\/|\/photo|pfbid/;
+  function stampAnchor(A) {
+    var sm = A.querySelector('[data-ad-rendering-role="story_message"]');
+    var as = A.querySelectorAll('a[href]');
+    for (var i = 0; i < as.length; i++) {
+      var a = as[i], h = a.getAttribute('href') || '';
+      if (sm && (sm.compareDocumentPosition(a) & Node.DOCUMENT_POSITION_FOLLOWING)) break;   // only the header
+      if (a.closest('[data-ad-rendering-role="profile_name"]') || /\/stories\//.test(h)) continue;
+      if (/^\?__cft__/.test(h) || STAMP_LINK.test(h)) return a;
+    }
+    return null;
+  }
+  var stampSeq = 0;
+  function stampTarget(kind) {
+    var review = kind === 'review';
+    var els = review ? F.posts() : pagePostEls();
+    for (var i = 0; i < els.length; i++) {
+      var A = els[i];
+      if (!(review ? isNewReview(A) : isNewUnit(A)) || A.hasAttribute('data-fbx-stamped') || !nearView(A)) continue;
+      if (review && !txt(A)) continue;   // a placeholder still loading
+      var a = stampAnchor(A);
+      if (!a) { A.setAttribute('data-fbx-stamped', 'none'); continue; }
+      var id = 'p' + Date.now().toString(36) + '_' + (++stampSeq);   // always new: unique across re-injections
+      A.setAttribute('data-fbx-id', id);
+      A.setAttribute('data-fbx-kind', review ? 'review' : 'post');
+      a.scrollIntoView({ block: 'center' });
+      var r = a.getBoundingClientRect();
+      return { id: id, x: r.left + Math.min(r.width / 2, 12), y: r.top + r.height / 2 };
+    }
+    return null;
+  }
+  function readStamp(id, last) {
+    var A = document.querySelector('[data-fbx-id="' + id + '"]');
+    if (!A) return { gone: true };
+    var a = stampAnchor(A), href = a ? a.href : '';
+    var tips = Array.prototype.map.call(document.querySelectorAll('[role="tooltip"]'), txt)
+      .filter(function (t) { return POST_DATE.test(t); });
+    var tip = tips[tips.length - 1] || '', link = STAMP_LINK.test(href) ? cleanLink(href) : '';
+    var ok = !!(tip && link);
+    if (ok || last) {
+      if (tip) A.setAttribute('data-fbx-date', tip);
+      if (link) A.setAttribute('data-fbx-href', link);
+      A.setAttribute('data-fbx-stamped', ok ? 'ok' : 'partial');
+      if (A.getAttribute('data-fbx-kind') === 'review') accumulateReview(A);
+      else accumulateOne(A);   // collected at once: Facebook drops posts far above the screen before the next scroll
+    }
+    return { ok: ok, date: tip, link: link };
+  }
+  // the date tooltip now shown, if any (the helpers wait for it to close before the next post: never a stale date)
+  function stampTip() {
+    var tips = Array.prototype.map.call(document.querySelectorAll('[role="tooltip"]'), txt)
+      .filter(function (t) { return POST_DATE.test(t); });
+    return tips[tips.length - 1] || '';
   }
 
   function parsePagePost(A) {
     var t = txt(A); if (!t) return null;
+    var fresh = isNewUnit(A);
     var lines = t.split('\n').map(function (l) { return l.trim(); }).filter(Boolean);
     var links = Array.prototype.map.call(A.querySelectorAll('a[href]'), function (a) { return a.href; });
-    var perma = links.filter(function (h) { return /\/posts\/|story_fbid=|\/permalink\//.test(h) && !/comment_id=/.test(h); })[0] ||
+    var perma = (fresh && A.getAttribute('data-fbx-href')) ||
+                links.filter(function (h) { return /\/posts\/|story_fbid=|\/permalink\//.test(h) && !/comment_id=/.test(h); })[0] ||
                 links.filter(function (h) { return /\/videos\/|\/reel\//.test(h); })[0] ||
                 links.filter(function (h) { return /\/photo\/?\?fbid=|\/photos\//.test(h); })[0] || null;
     var labels = Array.prototype.map.call(A.querySelectorAll('[aria-label]'), function (x) { return x.getAttribute('aria-label') || ''; });
     var lab = function (rx) { for (var i = 0; i < labels.length; i++) { var m = labels[i].match(rx); if (m) return num(m[1]); } return null; };
     var dIdx = lines.findIndex(function (l) { return POST_DATE.test(l); });
-    var date_full = dIdx >= 0 ? lines[dIdx] : null;
+    var date_full = (fresh && A.getAttribute('data-fbx-date')) || (dIdx >= 0 ? lines[dIdx] : null);
     // text: after the "·" that follows the date stamps, up to the counters
     var start = dIdx >= 0 ? dIdx + 1 : 1;
     var shortDate = new RegExp('^(\\d{1,2}\\s+' + MONTH_RX + '|' + MONTH_RX + '\\s+\\d{1,2})(\\s+(в|at)\\s+\\d{1,2}:\\d{2})?(\\s*г\\.)?$', 'i');
@@ -748,6 +855,11 @@ window.__fbx = (function () {
     }
     var text = body.join('\n').replace(/\s*(\.\.\.|…)?\s*(вижте повече|see more)\s*$/i, '').replace(/\s*(вижте по-малко|see less)\s*$/i, '').trim();
     var head = lines.slice(0, Math.max(dIdx, 0) + 1).join(' ');
+    if (fresh) {   // the text is the post's own message box; the header is the author line + the hovered date
+      var sm = A.querySelector('[data-ad-rendering-role="story_message"]');
+      text = sm ? txt(sm).replace(/\s*(\.\.\.|…)?\s*(вижте повече|see more)\s*$/i, '').replace(/\s*(вижте по-малко|see less)\s*$/i, '').trim() : '';
+      head = ((txt(A.querySelector('[data-ad-rendering-role="profile_name"]')).split('\n')[0] || '') + ' ' + (date_full || '')).trim();
+    }
     var photos = links.filter(function (h) { return /\/photo\/?\?fbid=|\/photos\//.test(h); }).length;
     var type = /\/reel\//.test(links.join(' ')) ? 'reel' : /\/videos\//.test(links.join(' ')) ? 'video' :
                photos > 1 ? 'album' : photos ? 'photo' :
@@ -770,7 +882,8 @@ window.__fbx = (function () {
   function contentImages(el) {
     var out = [];
     Array.prototype.forEach.call(el.querySelectorAll('img'), function (im) {
-      if (im.closest('[role="article"]') !== el) return;
+      var owner = im.closest('[role="article"]');
+      if (owner !== el && !(owner === null && el.getAttribute('role') !== 'article')) return;
       var src = im.currentSrc || im.src || '';
       if (!/scontent|fbcdn/.test(src) || /\/rsrc\.php|emoji|static\.xx/.test(src)) return;
       var r = im.getBoundingClientRect();
@@ -805,16 +918,24 @@ window.__fbx = (function () {
 
   function accumulatePosts(all) {
     var acc = window.__fbxPosts || (window.__fbxPosts = { order: [], map: {} });
-    pagePostEls().forEach(function (A) {
-      if (!all && !nearView(A)) return;
+    pagePostEls().forEach(function (A) { if (all || nearView(A)) accumulateOne(A, acc); });
+    return acc;
+  }
+
+  function accumulateOne(A, acc) {
+    acc = acc || window.__fbxPosts || (window.__fbxPosts = { order: [], map: {} });
+    if (isNewUnit(A) && !A.hasAttribute('data-fbx-stamped')) return acc;   // its date / link are read first (hover)
+    (function () {
       var p; try { p = parsePagePost(A); } catch (e) { return; }
       if (!p || (!p.text && !p.permalink && !p.date_full)) return;
       var k = postKey(p), old = acc.map[k];
       if (!old) { acc.order.push(k); acc.map[k] = p; return; }
       if ((p.text || '').length > (old.text || '').length) old.text = p.text;
+      if (!old.date_full && p.date_full) old.date_full = p.date_full;
+      if (!old.permalink && p.permalink) old.permalink = p.permalink;
       ['reactions', 'comments', 'shares', 'views'].forEach(function (f) { if ((p[f] || 0) > (old[f] || 0)) old[f] = p[f]; });
       (p.images || []).forEach(function (u) { old.images = old.images || []; if (old.images.indexOf(u) < 0 && old.images.length < 10) old.images.push(u); });
-    });
+    })();
     return acc;
   }
 
@@ -826,11 +947,13 @@ window.__fbx = (function () {
     var budget = opts.budgetMs || 8000, t0 = Date.now();   // always return well inside the evaluate limit
     var st = window.__fbxPostState || (window.__fbxPostState = { last: 0, stable: 0, lastNewAt: Date.now() });
     var reason = null, acc;
+    var els0 = pagePostEls(), fresh = els0.length && isNewUnit(els0[0]);
+    if (fresh) steps = 1;   // new layout: one screen at a time, so the helpers can read every post's date first
     for (var i = 0; i < steps && Date.now() - t0 < budget; i++) {
       if (expandVisiblePosts()) await sleep(600);
       acc = accumulatePosts();
       var els = pagePostEls(), lastEl = els[els.length - 1];
-      if (lastEl) lastEl.scrollIntoView({ block: 'center' });
+      if (lastEl && !fresh) lastEl.scrollIntoView({ block: 'center' });
       window.scrollBy(0, Math.round(window.innerHeight * 0.85));
       await sleep(delay);
       acc = accumulatePosts();
@@ -864,6 +987,9 @@ window.__fbx = (function () {
     var en = ['january','february','march','april','may','june','july','august','september','october','november','december'];
     if (m) { var mi = months.indexOf(m[2]); if (mi < 0) mi = en.indexOf(m[2]); var y = m[3] || new Date().getFullYear();
       return y + '-' + String(mi + 1).padStart(2, '0') + '-' + String(m[1]).padStart(2, '0'); }
+    var e = String(s || '').toLowerCase().match(new RegExp(MONTH_RX + '\\s+(\\d{1,2}),?\\s*(\\d{4})'));   // "December 9, 2026"
+    if (e) { var ei = en.indexOf(e[1]);
+      if (ei >= 0) return e[3] + '-' + String(ei + 1).padStart(2, '0') + '-' + String(e[2]).padStart(2, '0'); }
     return null;
   }
 
@@ -1005,7 +1131,7 @@ window.__fbx = (function () {
     return { total: total != null ? total : ads.length, ads: ads };
   }
 
-  F.scroll = scroll; F.sweep = sweep; F.needsSweep = needsSweep; F.pageSummary = pageSummary; F.transparency = transparency; F.parsePagePost = parsePagePost; F.pagePostEls = pagePostEls; F.scrollPosts = scrollPosts; F.collectedPosts = collectedPosts; F.dateIso = dateIso; F.postDialog = postDialog; F.commentRoot = commentRoot; F.openCommentsPanel = openCommentsPanel; F.hasComments = hasComments; F.expandComments = expandComments; F.postComments = postComments; F.pageId = pageId; F.adsLibrary = adsLibrary; F.webResults = webResults; F.extract = extract; F.extractPost = extractPost; F.pageState = pageState;
+  F.scroll = scroll; F.sweep = sweep; F.needsSweep = needsSweep; F.pageSummary = pageSummary; F.transparency = transparency; F.parsePagePost = parsePagePost; F.pagePostEls = pagePostEls; F.stampTarget = stampTarget; F.readStamp = readStamp; F.stampTip = stampTip; F.scrollPosts = scrollPosts; F.collectedPosts = collectedPosts; F.dateIso = dateIso; F.postDialog = postDialog; F.commentRoot = commentRoot; F.openCommentsPanel = openCommentsPanel; F.hasComments = hasComments; F.expandComments = expandComments; F.postComments = postComments; F.pageId = pageId; F.adsLibrary = adsLibrary; F.webResults = webResults; F.extract = extract; F.extractPost = extractPost; F.pageState = pageState;
   F.searchResults = searchResults; F.tabState = tabState; F.reviewTotal = reviewTotal; F.recommendPct = recommendPct;
   F.reset = function () { window.__fbxAcc = null; window.__fbxState = null; window.scrollTo(0, 0); return true; };
   F.override = null;   // set by the override script: {version, notes}

@@ -896,6 +896,7 @@ def _collect_live(opts, reset=False):
     deadline = time.time() + SCROLL_MAX_S
     last_count = -1
     while time.time() < deadline:
+        _stamp_posts(kind="review")
         st = _run("__fbx.scroll(" + json.dumps(opts) + ")") or {}
         if st.get("count") != last_count:
             last_count = st.get("count")
@@ -1822,6 +1823,7 @@ def fb_extract_posts(url, name=None):
     elsewhere = _posts_saved_elsewhere(page)
     while time.time() < deadline:
         try:
+            _stamp_posts()
             st = _run("__fbx.scrollPosts(" + json.dumps(opts) + ")")
             errors = 0
         except Exception as e:  # a slow step or a hiccup: keep what is collected, retry, never hand the error up
@@ -1871,6 +1873,41 @@ def fb_extract_posts(url, name=None):
     with_c = sum(1 for p in posts if (p.get("comments") or 0) > 0)
     _say(f"✓ Постове на {name or _short(page)}: {len(posts)} ({with_c} с коментари)")
     return {"status": "ok", "posts": len(posts), "with_comments": with_c}
+
+
+def _stamp_posts(limit=12, kind="post"):
+    """The timeline layout of Dec 2026 shows a post's date and link only while the mouse rests on its timestamp
+    (Facebook writes the full date into a tooltip and fills in the link). For each post near the screen not read yet:
+    move the mouse there, wait for both, read them; a post where they never show is kept without them. No-op in the
+    older layout (stampTarget() finds nothing). kind "review": the same for the reviews tab."""
+    n = 0
+    while n < limit:
+        t = _run(f"__fbx.stampTarget({json.dumps(kind)})")
+        if not isinstance(t, dict):
+            break
+        h = _h()
+        n += 1
+        ident = json.dumps(t["id"])
+        for _ in range(8):   # the previous post's date tooltip must be gone first, never read twice
+            if not _run("__fbx.stampTip()"):
+                break
+            time.sleep(0.2)
+        try:
+            h.cdp("Input.dispatchMouseEvent", type="mouseMoved", x=float(t["x"]), y=float(t["y"]))
+        except Exception:
+            _run(f"__fbx.readStamp({ident}, true)")
+            continue
+        for k in range(8):
+            time.sleep(0.25)
+            r = _run(f"__fbx.readStamp({ident}, {'true' if k == 7 else 'false'})") or {}
+            if r.get("ok") or r.get("gone"):
+                break
+        try:
+            h.cdp("Input.dispatchMouseEvent", type="mouseMoved", x=2.0, y=2.0)   # away, so the tooltip closes
+        except Exception:
+            pass
+        time.sleep(0.15)
+    return n
 
 
 def fb_extract_comments(budget_s=None):

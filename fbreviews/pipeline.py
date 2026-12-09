@@ -321,7 +321,7 @@ def _content_pages(ws: Path) -> dict:
     return pages
 
 
-POSTS_TRIES = 12   # same as agent_helpers: a big Page is read in parts ("segment"), a lost browser continues ("errors")
+POSTS_TRIES = 24   # same as agent_helpers: a big Page is read in parts ("segment"), a lost browser continues ("errors")
 
 
 def posts_done(ws: Path) -> set[str]:

@@ -1588,10 +1588,10 @@ def test_a_post_scroll_that_lost_the_browser_gets_one_more_try(tmp_path):
     (tmp_path / "posts").mkdir()
     (tmp_path / "posts" / "brand.json").write_text(json.dumps({"reason": "errors", "posts": [{"text": "a"}]}))
     (tmp_path / "posts" / "shop.json").write_text(json.dumps({"reason": "no_more", "posts": []}))
-    (tmp_path / "posts" / "again.json").write_text(json.dumps({"reason": "errors", "tries": 12, "posts": []}))
+    (tmp_path / "posts" / "again.json").write_text(json.dumps({"reason": "errors", "tries": 24, "posts": []}))
     (tmp_path / "posts" / "big.json").write_text(json.dumps({"reason": "segment", "tries": 3, "posts": []}))
     (tmp_path / "posts" / "stuck.json").write_text(json.dumps({"reason": "no_progress", "tries": 3, "posts": []}))
-    assert posts_done(tmp_path) == {"shop", "again", "stuck"}   # read on in parts, at most 12
+    assert posts_done(tmp_path) == {"shop", "again", "stuck"}   # read on in parts, at most 24
 
 
 def test_a_second_post_pass_knows_the_first_ones_posts_and_keeps_them(tmp_path):

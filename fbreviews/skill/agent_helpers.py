@@ -1692,7 +1692,7 @@ def _saved_pages():
 # tab died after ~350 posts (Kaufland Bulgaria). So a scroll stops at SEGMENT_POSTS ("segment"), and the next part
 # opens the Page again and jumps with its own "Filters -> Go to: year / month" to the month the last part reached.
 # A part that ended on a lost browser ("errors") continues the same way. At most POSTS_TRIES parts per Page.
-SEGMENT_POSTS, POSTS_TRIES = 250, 12
+SEGMENT_POSTS, POSTS_TRIES = 250, 24
 
 
 def _posts_unfinished(data):

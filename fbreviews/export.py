@@ -65,7 +65,11 @@ def write_json(report: BrandReport, path: Path) -> None:
         b["stats"] = res.stats()
     import json
 
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2))
+    # atomic: the dashboard, built by another process meanwhile, never reads half a file (and drops the brand —
+    # Costa Coffee went missing from index.html while its report was being rewritten)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2))
+    tmp.replace(path)
 
 
 def _sheet(wb: Workbook, title: str, headers: list[str], rows: list[list], widths: list[int]) -> None:

@@ -83,6 +83,7 @@ class LocationRunReport(BaseModel):
 class Reply(BaseModel):
     author: str | None = None
     text: str = ""
+    text_en: str | None = None   # English, by the model (translate.py); the original stays in text
     date_text: str | None = None
     permalink: str | None = None
     depth: int = 1  # 1 = direct reply to the review, 2 = reply to a reply
@@ -100,6 +101,7 @@ class Review(BaseModel):
     recommends: bool | None = None
     rating: int | None = None
     text: str | None = None
+    text_en: str | None = None   # English, by the model (translate.py); the original stays in text
     date_text: str | None = None
     permalink: str | None = None
     comment_count: int | None = None

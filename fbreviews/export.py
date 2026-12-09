@@ -126,16 +126,16 @@ def write_excel(report: BrandReport, path: Path) -> None:
         for i, rv in enumerate(loc.reviews, 1):
             page = [r for r in rv.replies if r.is_page_reply]
             first = page[0] if page else None
-            rows.append([label(loc), i, rv.reviewer, yn[rv.recommends], rv.rating, rv.text, rv.date_full or rv.date_text,
+            rows.append([label(loc), i, rv.reviewer, yn[rv.recommends], rv.rating, rv.text, rv.text_en or "", rv.date_full or rv.date_text,
                          SENT_BG.get(rv.sentiment, ""), _aspects(rv.aspects), rv.summary or "",
                          rv.permalink, rv.comment_count, len(rv.replies),
                          "да" if rv.replies_unavailable else "", first.text if first else "",
                          first.reply_type if first else "", first.confidence if first else None])
     _sheet(wb, "Ревюта",
-           ["Страница", "№", "Автор", "Препоръчва", "Оценка", "Текст", "Дата", "Тон", "Теми", "Накратко", "Линк",
+           ["Страница", "№", "Автор", "Препоръчва", "Оценка", "Текст", "Текст (English)", "Дата", "Тон", "Теми", "Накратко", "Линк",
             "Коментари (по FB)", "Извлечени отговори", "Коментарите са скрити от Facebook", "Отговор от страницата",
             "Тип отговор", "Увереност"],
-           rows, [28, 5, 22, 11, 8, 60, 16, 11, 30, 40, 40, 10, 10, 12, 60, 13, 10])
+           rows, [28, 5, 22, 11, 8, 60, 60, 16, 11, 30, 40, 40, 10, 10, 12, 60, 13, 10])
 
     ins = report.insights or {}
     if ins.get("pages"):
@@ -183,12 +183,12 @@ def write_excel(report: BrandReport, path: Path) -> None:
         for i, rv in enumerate(loc.reviews, 1):
             for rp in rv.replies:
                 rows.append([label(loc), i, rv.reviewer, (rv.text or "")[:300], rp.author,
-                             yn[rp.is_page_reply], rp.depth, rp.text, rp.date_text, rp.reply_type, rp.generated_kind,
+                             yn[rp.is_page_reply], rp.depth, rp.text, rp.text_en or "", rp.date_text, rp.reply_type, rp.generated_kind,
                              rp.confidence, "; ".join(rp.signals), rp.llm_reason])
     _sheet(wb, "Отговори",
            ["Страница", "Ревю №", "Автор на ревюто", "Ревю (откъс)", "Автор на отговора", "От страницата", "Ниво",
-            "Отговор", "Дата", "Тип", "Вид генериране", "Увереност", "Сигнали", "Обяснение от модела"],
-           rows, [28, 7, 20, 45, 22, 11, 6, 60, 12, 13, 13, 10, 45, 40])
+            "Отговор", "Отговор (English)", "Дата", "Тип", "Вид генериране", "Увереност", "Сигнали", "Обяснение от модела"],
+           rows, [28, 7, 20, 45, 22, 11, 6, 60, 60, 12, 13, 13, 10, 45, 40])
 
     rows = []
     for loc in every:

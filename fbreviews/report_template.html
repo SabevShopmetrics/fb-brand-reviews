@@ -95,6 +95,7 @@ button.b{background:var(--ink);color:var(--page);border:0;border-radius:8px;padd
 .rev .who{color:var(--ink);font-weight:600;font-size:13.5px}.rev .tx{margin:6px 0;white-space:pre-wrap}.rp{margin:6px 0 0 14px;padding:6px 10px;border-left:2px solid var(--accent);font-size:13px}
 .foot{color:var(--muted);font-size:12px;text-align:center;margin:30px 0}
 [hidden]{display:none!important}
+.rev .en,.rp .en{color:var(--ink2);font-size:.92em;margin-top:4px}.rev .en .tag,.rp .en .tag{margin-right:4px}
 </style>
 </head>
 <body>
@@ -743,21 +744,23 @@ function data(sl) {
   const filtered = () => { const v = $('fVerdict').value, q = $('fText').value.trim().toLowerCase(), tone = $('fTone').value, [tt, tp] = ($('fTopic').value || ':').split(':');
     const out = sl.reviews.filter(r => (!v || (v === 'pos' ? r.recommends === true : r.recommends === false)) && (!$('fReply').checked || r._pr.length) && (!$('fPhoto').checked || r.photos > 0)
       && (!tone || r.sentiment === tone) && (!tt || (r.aspects || []).some(a => a.topic === tt && (!tp || a.sentiment === tp)))
-      && (!q || [r.text, r.reviewer, r.summary, (r.tags || []).join(' '), (r.replies || []).map(x => x.text).join(' ')].join(' ').toLowerCase().includes(q)));
+      && (!q || [r.text, r.text_en, r.reviewer, r.summary, (r.tags || []).join(' '), (r.replies || []).map(x => x.text + ' ' + (x.text_en || '')).join(' ')].join(' ').toLowerCase().includes(q)));
     const by = {new: (a, b) => (b._date || 0) - (a._date || 0), old: (a, b) => (a._date || 0) - (b._date || 0), react: (a, b) => (b.reactions || 0) - (a.reactions || 0), long: (a, b) => (b.text || '').length - (a.text || '').length};
     return out.sort(by[$('fSort').value]); };
+  // English by the model, under the original — only when it differs (an English review shows once)
+  const en = x => x.text_en && x.text_en.trim() !== (x.text || '').trim() ? `<div class="en"><span class="tag">EN</span> ${esc(x.text_en)}</div>` : '';
   const dl = (name, text, type) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], {type})); a.download = name; a.click(); };
   const render = () => { const cur = filtered(); $('count').textContent = `${fmt(cur.length)} ревюта`;
     $('reviews').innerHTML = cur.slice(0, shown).map(r => `<div class="card rev"><div class="h"><span class="dot" style="background:var(${r.recommends === false ? '--neg' : r.recommends === true ? '--pos' : '--axis'})"></span>
       <span class="who">${esc(r.reviewer || '—')}</span><span>${esc(r.date_full || r.date_text || '')}</span><span>· ${esc(shortName(r._page))}</span>
       ${(r.aspects || []).map(a => `<span class="tag ${a.sentiment === 'negative' ? 'neg' : ''}">${a.sentiment === 'negative' ? '▼' : a.sentiment === 'positive' ? '▲' : '·'} ${esc(TOPIC[a.topic] || a.topic)}</span>`).join('')}
-      ${r.permalink ? `<a href="${esc(r.permalink)}" target="_blank" rel="noopener">↗</a>` : ''}</div><div class="tx">${esc(r.text || '(без текст)')}</div>
-      ${r._pr.map(x => `<div class="rp"><span class="note" style="margin:0">${esc(x.author || '')} · ${x.reply_type === 'generated' ? 'шаблон / AI' : x.reply_type === 'manual' ? 'ръчен' : ''}</span><div>${esc(x.text || '')}</div></div>`).join('')}</div>`).join('') || '<div class="empty">Няма ревюта по тези филтри.</div>';
+      ${r.permalink ? `<a href="${esc(r.permalink)}" target="_blank" rel="noopener">↗</a>` : ''}</div><div class="tx">${esc(r.text || '(без текст)')}</div>${en(r)}
+      ${r._pr.map(x => `<div class="rp"><span class="note" style="margin:0">${esc(x.author || '')} · ${x.reply_type === 'generated' ? 'шаблон / AI' : x.reply_type === 'manual' ? 'ръчен' : ''}</span><div>${esc(x.text || '')}</div>${en(x)}</div>`).join('')}</div>`).join('') || '<div class="empty">Няма ревюта по тези филтри.</div>';
     $('more').style.display = cur.length > shown ? '' : 'none';
     $('dlJson').onclick = () => dl(`${D.brand}-reviews.json`, JSON.stringify(cur.map(({_page, _date, _pr, ...r}) => ({page: _page.location.name, ...r})), null, 2), 'application/json');
     $('dlCsv').onclick = () => { const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
-      dl(`${D.brand}-reviews.csv`, '﻿' + [['Страница', 'Автор', 'Препоръчва', 'Дата', 'Текст', 'Тон', 'Теми', 'Отговор от страницата', 'Линк'].map(q).join(','), ...cur.map(r => [r._page.location.name, r.reviewer,
-        r.recommends === true ? 'да' : r.recommends === false ? 'не' : '', r.date_full || r.date_text, r.text, r.sentiment || '', (r.aspects || []).map(a => (TOPIC[a.topic] || a.topic) + (a.sentiment === 'negative' ? ' -' : a.sentiment === 'positive' ? ' +' : '')).join('; '),
+      dl(`${D.brand}-reviews.csv`, '﻿' + [['Страница', 'Автор', 'Препоръчва', 'Дата', 'Текст', 'Текст (English)', 'Тон', 'Теми', 'Отговор от страницата', 'Линк'].map(q).join(','), ...cur.map(r => [r._page.location.name, r.reviewer,
+        r.recommends === true ? 'да' : r.recommends === false ? 'не' : '', r.date_full || r.date_text, r.text, r.text_en || '', r.sentiment || '', (r.aspects || []).map(a => (TOPIC[a.topic] || a.topic) + (a.sentiment === 'negative' ? ' -' : a.sentiment === 'positive' ? ' +' : '')).join('; '),
         (r._pr[0] || {}).text, r.permalink].map(q).join(','))].join('\n'), 'text/csv'); }; };
   ['fVerdict', 'fSort', 'fReply', 'fPhoto', 'fTone', 'fTopic'].forEach(id => $(id).onchange = () => { shown = 40; render(); });
   $('fText').oninput = () => { shown = 40; render(); }; $('more').onclick = () => { shown += 40; render(); };

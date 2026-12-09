@@ -256,3 +256,30 @@ def test_every_business_finding_shows_a_number():
     assert [f["metric"] for f in out["findings"]] == ["34%", "55"]
     assert out["findings"][1]["text"].startswith("55")
     assert calls[0]["reviews_by_page"][0]["topics_negative"] == {"food": 55}   # the model gets the counts
+
+
+def test_reviews_and_their_replies_get_english_next_to_the_original(tmp_path, monkeypatch):
+    import asyncio
+    from fbreviews import translate
+    from fbreviews.models import LocationPage, LocationResult, Reply, Review
+    calls = []
+
+    async def fake_batch(items, **llm):
+        calls.append([x["text"] for x in items])
+        return {x["id"]: "EN: " + x["text"] for x in items}
+
+    monkeypatch.setattr(translate, "_batch", fake_batch)
+    rv = Review(text="Обслужването е отвратително", replies=[Reply(text="Благодарим за мнението!")])
+    same = Review(text="Обслужването е отвратително")            # the same text: translated once
+    english = Review(text="Great food and very friendly staff")    # plainly English: no model call
+    res = LocationResult(location=LocationPage(name="A", url="https://www.facebook.com/a"), status="ok",
+                         reviews=[rv, same, english, Review(text=None)])
+    llm = {"base_url": "x", "api_key": "y", "model": "m"}
+    out = asyncio.run(translate.translate_reviews([res], llm=llm, cache_path=tmp_path / "tr.json"))
+    assert rv.text == "Обслужването е отвратително" and rv.text_en == "EN: Обслужването е отвратително"
+    assert rv.replies[0].text_en == "EN: Благодарим за мнението!" and same.text_en == rv.text_en
+    assert english.text_en == english.text and out == {"texts": 4, "translated": 4, "left": 0}
+    assert sorted(calls[0]) == ["Благодарим за мнението!", "Обслужването е отвратително"]
+    calls.clear()
+    asyncio.run(translate.translate_reviews([res], llm=llm, cache_path=tmp_path / "tr.json"))
+    assert calls == []                                             # cached: a rerun costs nothing

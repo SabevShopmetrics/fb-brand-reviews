@@ -606,6 +606,10 @@ async def finalize(run_dir: Path, brand: str, s: Settings, use_llm: bool = True,
 
     try:  # what the reviews and posts say: from the text only; never let it break the report
         imethod = await analyze_reviews(brand_results + results, llm=llm, cache_path=run_dir / "insights_cache.json")
+        from .translate import CACHE_FILE as TR_CACHE, translate_reviews
+        tr = await translate_reviews(brand_results + results, llm=llm, cache_path=run_dir / TR_CACHE)
+        if tr["texts"]:
+            logger.info("reviews in English: %(translated)d of %(texts)d texts", tr)
         cmethod = await analyze_posts(brand_results + results, llm=llm, cache_path=run_dir / "posts_cache.json")
         insights = build_insights(brand_results, results, imethod, cmethod)
     except Exception as e:  # noqa: BLE001

@@ -1688,11 +1688,15 @@ def _saved_pages():
     return out
 
 
-POSTS_TRIES = 2   # a Page whose post scroll ended on a lost browser connection is read once more, from where it was
+# A big Page is read in parts: one scroll holds every post in memory (Facebook's new layout never drops them) and the
+# tab died after ~350 posts (Kaufland Bulgaria). So a scroll stops at SEGMENT_POSTS ("segment"), and the next part
+# opens the Page again and jumps with its own "Filters -> Go to: year / month" to the month the last part reached.
+# A part that ended on a lost browser ("errors") continues the same way. At most POSTS_TRIES parts per Page.
+SEGMENT_POSTS, POSTS_TRIES = 250, 12
 
 
 def _posts_unfinished(data):
-    return isinstance(data, dict) and data.get("reason") == "errors" and (data.get("tries") or 1) < POSTS_TRIES
+    return isinstance(data, dict) and data.get("reason") in ("errors", "segment") and (data.get("tries") or 1) < POSTS_TRIES
 
 
 def _posts_todo():
@@ -1835,13 +1839,22 @@ def fb_extract_posts(url, name=None):
     elsewhere = _posts_saved_elsewhere(page)
     prev = _read(f"posts/{fb_slug(page)}.json", {}) or {}
     before = (prev.get("posts") or []) if _posts_unfinished(prev) else []
-    if before:   # the last pass lost the browser mid-way: its posts are known (no hover again), new ones are added
+    tries = (prev.get("tries") or 1) + 1 if before else 1
+    oldest_before = min((d for d in (_date_iso(p.get("date_full")) for p in before) if d), default=None)
+    if before:   # the last part stopped mid-way: its posts are known (no hover again), new ones are added
         try:
             _run("__fbx.setKnown(" + json.dumps([{"t": (p.get("text") or "")[:120], "d": p.get("date_full"),
                                                     "h": p.get("permalink")} for p in before], ensure_ascii=False) + ")")
         except Exception:
             pass
-        _say(f"  продължавам: {len(before)} поста вече са записани от предишния опит")
+        jumped = None
+        if oldest_before:
+            try:
+                jumped = _run(f"__fbx.goToMonth({int(oldest_before[:4])}, {int(oldest_before[5:7])})")
+            except Exception as e:
+                jumped = {"ok": False, "reason": str(e)[:60]}
+        where = f"от {oldest_before[:7]}" if isinstance(jumped, dict) and jumped.get("ok") else "отгоре (филтърът по месец не се отвори)"
+        _say(f"  продължавам {where}: {len(before)} поста вече са записани (част {tries})")
     while time.time() < deadline:
         try:
             _stamp_posts()
@@ -1862,14 +1875,19 @@ def fb_extract_posts(url, name=None):
         if st.get("count") != last:
             last = st.get("count")
             _say(f"  вадя постове: {last}")
-        if k % 5 == 0:  # keep a snapshot: a later failure never loses what was already read
+        if k % 5 == 0:  # keep a snapshot, also on disk: a lost browser or a stuck step never loses what was read
             got = _safe_posts()
             posts = got if len(got) >= len(posts) else posts
+            _save_posts_part(page, name, posts, before, "errors", tries)
             if _only_mirrors(posts, elsewhere):
                 _say(f"  постовете тук са на друга страница (вече записани) — спирам на {len(posts)}")
                 st = {"reason": "mirror"}
                 break
         if st.get("done"):
+            break
+        if (st.get("count") or 0) >= SEGMENT_POSTS and elsewhere is None:   # a brand Page: the rest in the next part
+            st = {"reason": "segment"}
+            _say(f"  {st_count(st, last)} поста в тази част — записвам и продължавам в следваща част от месеца, докъдето стигнах")
             break
     if st.get("reason") == "throttled":   # Facebook stopped serving the feed: nothing here is the Page's real timeline
         pace = _read("pace.json", {})
@@ -1884,26 +1902,50 @@ def fb_extract_posts(url, name=None):
     if older:   # the last scroll step passes the cut-off by a few posts: only the last year is kept
         posts = [p for p in posts if p not in older]
         _say(f"  {len(older)} поста са по-стари от {POSTS_SINCE} — не ги пазя")
-    if before:   # union with the earlier pass: this pass's copy of a post wins (fresher counts), none is lost
-        old = {_post_key(p["permalink"]): p for p in before if p.get("permalink")}
-        for p in posts:   # comments already read for a post stay with it
-            o = old.get(_post_key(p.get("permalink"))) if p.get("permalink") else None
-            if o and p.get("comments_list") is None and o.get("comments_list") is not None:
-                p["comments_list"] = o["comments_list"]
-        seen = {_post_key(p.get("permalink")) for p in posts if p.get("permalink")}
-        posts = posts + [p for p in before if not p.get("permalink") or _post_key(p["permalink"]) not in seen]
-        posts.sort(key=lambda p: _date_iso(p.get("date_full")) or "", reverse=True)
-    pid = None
-    try:
-        pid = _run("__fbx.pageId()")
-    except Exception:
-        pass
-    _write(f"posts/{fb_slug(page)}.json", {"url": page, "name": name, "page_id": pid, "posts": posts,
-                                         "reason": st.get("reason") or "time_limit", "at": time.time(),
-                                         "tries": (prev.get("tries") or 1) + 1 if before else 1})
+    reason = st.get("reason") or "time_limit"
+    if before and reason in ("errors", "segment"):
+        oldest = min((d for d in (_date_iso(p.get("date_full")) for p in posts) if d), default=None)
+        if not oldest or (oldest_before and oldest >= oldest_before):
+            reason = "no_progress"   # this part reached nothing older than the last one: no more parts
+    posts = _save_posts_part(page, name, posts, before, reason, tries)
     with_c = sum(1 for p in posts if (p.get("comments") or 0) > 0)
     _say(f"✓ Постове на {name or _short(page)}: {len(posts)} ({with_c} с коментари)")
     return {"status": "ok", "posts": len(posts), "with_comments": with_c}
+
+
+def st_count(st, last):
+    return last if last and last > 0 else st.get("count") or SEGMENT_POSTS
+
+
+def _merge_parts(posts, before):
+    """This part's posts plus the earlier parts': this part's copy of a post wins (fresher counts), comments already
+    read stay with it, none is lost; newest first."""
+    if not before:
+        return list(posts)
+    old = {_post_key(p["permalink"]): p for p in before if p.get("permalink")}
+    posts = [dict(p) for p in posts]
+    for p in posts:
+        o = old.get(_post_key(p.get("permalink"))) if p.get("permalink") else None
+        if o and p.get("comments_list") is None and o.get("comments_list") is not None:
+            p["comments_list"] = o["comments_list"]
+    seen = {_post_key(p.get("permalink")) for p in posts if p.get("permalink")}
+    out = posts + [p for p in before if not p.get("permalink") or _post_key(p["permalink"]) not in seen]
+    out.sort(key=lambda p: _date_iso(p.get("date_full")) or "", reverse=True)
+    return out
+
+
+def _save_posts_part(page, name, posts, before, reason, tries):
+    merged = _merge_parts(posts, before)
+    pid = None
+    if reason != "errors":
+        try:
+            pid = _run("__fbx.pageId()")
+        except Exception:
+            pass
+    old = _read(f"posts/{fb_slug(page)}.json", {}) or {}
+    _write(f"posts/{fb_slug(page)}.json", {"url": page, "name": name, "page_id": pid or old.get("page_id"),
+                                         "posts": merged, "reason": reason, "at": time.time(), "tries": tries})
+    return merged
 
 
 def _stamp_posts(limit=12, kind="post"):

@@ -1002,6 +1002,37 @@ window.__fbx = (function () {
     });
   }
 
+  // The Page's own "Filters" -> "Go to: year / month" (ending date): the feed then starts at the end of that month.
+  // A big Page is read in parts this way: one long scroll holds every post in memory (Facebook's new layout never
+  // drops them) and the tab dies after ~350 posts. Only opens the dialog and picks; nothing is written.
+  async function goToMonth(year, month) {
+    var w = function (ms) { return sleep(ms); };
+    var lab = function (e) { return ((e.getAttribute('aria-label') || e.innerText || '') + '').trim(); };
+    var btn = Array.prototype.filter.call(document.querySelectorAll('[role="button"]'), function (e) {
+      return /^(filters|филтри)$/i.test(lab(e)); })[0];
+    if (!btn) return { ok: false, reason: 'no_filters' };
+    btn.scrollIntoView({ block: 'center' }); await w(700); btn.click(); await w(2000);
+    var dlg = function () { return Array.prototype.filter.call(document.querySelectorAll('[role="dialog"]'), function (d) {
+      return /go to|отиди|post filters|филтри за публикации/i.test(d.innerText || ''); }).pop(); };
+    var d = dlg(); if (!d) return { ok: false, reason: 'no_dialog' };
+    var pick = async function (idx, want) {
+      var cs = d.querySelectorAll('[role="combobox"],[aria-haspopup]'); if (!cs[idx]) return false;
+      cs[idx].click(); await w(1000);
+      var items = Array.prototype.filter.call(document.querySelectorAll('[role="option"],[role="menuitemradio"],[role="menuitem"]'),
+        function (o) { return (o.innerText || '').trim(); });
+      var it = typeof want === 'string' ? items.filter(function (o) { return o.innerText.trim() === want; })[0] : items[want];
+      if (!it) { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return false; }
+      it.click(); await w(1000); d = dlg() || d; return true;
+    };
+    if (!(await pick(0, String(year)))) return { ok: false, reason: 'no_year' };
+    if (!(await pick(1, month))) return { ok: false, reason: 'no_month' };   // [placeholder, January … December]
+    var done = Array.prototype.filter.call(d.querySelectorAll('[role="button"]'), function (b) { return /^(done|готово)$/i.test(lab(b)); })[0];
+    if (!done) return { ok: false, reason: 'no_done' };
+    done.click(); await w(4000);
+    window.__fbxPostState = null; window.scrollTo(0, 0);
+    return { ok: true };
+  }
+
   // Scroll the Page timeline, collecting posts as they pass (Facebook empties posts far above the viewport).
   // opts: steps, delayMs, maxPosts, since ('YYYY-MM-DD': stop once posts are older)
   async function scrollPosts(opts) {
@@ -1196,7 +1227,7 @@ window.__fbx = (function () {
     return { total: total != null ? total : ads.length, ads: ads };
   }
 
-  F.scroll = scroll; F.sweep = sweep; F.needsSweep = needsSweep; F.pageSummary = pageSummary; F.transparency = transparency; F.parsePagePost = parsePagePost; F.pagePostEls = pagePostEls; F.stampTarget = stampTarget; F.setKnown = setKnown; F.readStamp = readStamp; F.stampTip = stampTip; F.scrollPosts = scrollPosts; F.collectedPosts = collectedPosts; F.dateIso = dateIso; F.postDialog = postDialog; F.commentRoot = commentRoot; F.openCommentsPanel = openCommentsPanel; F.hasComments = hasComments; F.expandComments = expandComments; F.postComments = postComments; F.pageId = pageId; F.adsLibrary = adsLibrary; F.webResults = webResults; F.extract = extract; F.extractPost = extractPost; F.pageState = pageState;
+  F.scroll = scroll; F.sweep = sweep; F.needsSweep = needsSweep; F.pageSummary = pageSummary; F.transparency = transparency; F.parsePagePost = parsePagePost; F.pagePostEls = pagePostEls; F.stampTarget = stampTarget; F.setKnown = setKnown; F.goToMonth = goToMonth; F.readStamp = readStamp; F.stampTip = stampTip; F.scrollPosts = scrollPosts; F.collectedPosts = collectedPosts; F.dateIso = dateIso; F.postDialog = postDialog; F.commentRoot = commentRoot; F.openCommentsPanel = openCommentsPanel; F.hasComments = hasComments; F.expandComments = expandComments; F.postComments = postComments; F.pageId = pageId; F.adsLibrary = adsLibrary; F.webResults = webResults; F.extract = extract; F.extractPost = extractPost; F.pageState = pageState;
   F.searchResults = searchResults; F.tabState = tabState; F.reviewTotal = reviewTotal; F.recommendPct = recommendPct;
   F.reset = function () { window.__fbxAcc = null; window.__fbxState = null; window.scrollTo(0, 0); return true; };
   F.override = null;   // set by the override script: {version, notes}

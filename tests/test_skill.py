@@ -1588,8 +1588,10 @@ def test_a_post_scroll_that_lost_the_browser_gets_one_more_try(tmp_path):
     (tmp_path / "posts").mkdir()
     (tmp_path / "posts" / "brand.json").write_text(json.dumps({"reason": "errors", "posts": [{"text": "a"}]}))
     (tmp_path / "posts" / "shop.json").write_text(json.dumps({"reason": "no_more", "posts": []}))
-    (tmp_path / "posts" / "again.json").write_text(json.dumps({"reason": "errors", "tries": 2, "posts": []}))
-    assert posts_done(tmp_path) == {"shop", "again"}      # the brand Page is read once more; a second failure is final
+    (tmp_path / "posts" / "again.json").write_text(json.dumps({"reason": "errors", "tries": 12, "posts": []}))
+    (tmp_path / "posts" / "big.json").write_text(json.dumps({"reason": "segment", "tries": 3, "posts": []}))
+    (tmp_path / "posts" / "stuck.json").write_text(json.dumps({"reason": "no_progress", "tries": 3, "posts": []}))
+    assert posts_done(tmp_path) == {"shop", "again", "stuck"}   # read on in parts, at most 12
 
 
 def test_a_second_post_pass_knows_the_first_ones_posts_and_keeps_them(tmp_path):
@@ -1626,4 +1628,40 @@ def test_a_second_post_pass_knows_the_first_ones_posts_and_keeps_them(tmp_path):
     assert [p["permalink"].rsplit("/", 1)[1] for p in d["posts"]] == ["pfbidNEW", "pfbidOLD", "pfbidOLDER"]
     assert d["posts"][0]["comments"] == 4 and d["tries"] == 2 and d["reason"] == "no_more"
     assert d["posts"][1]["comments_list"] == [{"author": "A", "text": "x"}]
+    assert m.fb_progress()["posts_todo"] == []
+
+
+def test_a_big_brand_page_is_read_in_parts_jumping_to_the_month_reached(tmp_path):
+    m, _ = load_helpers(tmp_path)
+    page = "https://www.facebook.com/chainpage"
+    m._write("brand/chainpage.json", {"location": {"name": "Chain", "url": page}, "status": "ok", "reviews": []})
+    m.fb_open = lambda url: {"ok": True, "state": "ok"}
+    calls, feed = [], {}
+
+    def run(expr):
+        calls.append(expr)
+        if "stampTarget" in expr:
+            return None
+        if "scrollPosts" in expr:
+            return {"count": len(feed["posts"]), "done": False}
+        if "collectedPosts" in expr:
+            return feed["posts"]
+        if "goToMonth" in expr:
+            return {"ok": True}
+        return None
+    m._run = run
+    feed["posts"] = [{"permalink": f"{page}/posts/pfbid{i}", "date_full": f"Monday, December {i % 28 + 1}, 2026 at 9:00 AM",
+                      "text": f"пост номер {i} " * 3} for i in range(m.SEGMENT_POSTS)]
+    feed["posts"][-1]["date_full"] = "Monday, September 14, 2026 at 9:00 AM"
+    m.fb_extract_posts(page, name="Chain")
+    d = m._read("posts/chainpage.json", {})
+    assert d["reason"] == "segment" and len(d["posts"]) == m.SEGMENT_POSTS
+    assert [p["url"] for p in m.fb_progress()["posts_todo"]] == [page]          # the next part is still to do
+    calls.clear()
+    feed["posts"] = [{"permalink": f"{page}/posts/pfbidOLD", "date_full": "Friday, May 1, 2026 at 9:00 AM", "text": "пролет " * 5}]
+    m._run = lambda e: ({"count": 1, "done": True, "reason": "no_more"} if "scrollPosts" in e else run(e))
+    m.fb_extract_posts(page, name="Chain")
+    assert any("goToMonth(2026, 9)" in c for c in calls)                      # jumped to the month the last part reached
+    d = m._read("posts/chainpage.json", {})
+    assert d["reason"] == "no_more" and len(d["posts"]) == m.SEGMENT_POSTS + 1 and d["tries"] == 2
     assert m.fb_progress()["posts_todo"] == []

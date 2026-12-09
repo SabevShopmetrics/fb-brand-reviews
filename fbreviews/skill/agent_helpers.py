@@ -1828,8 +1828,16 @@ def _older_than_since(date_full):
 def fb_extract_posts(url, name=None):
     """Phase 3. All posts of one Page (its timeline): date, text, type (photo / album / video / reel / link / text),
     photos, reactions, comments, shares, views, permalink → posts/<slug>.json. Paced like everything else; returns
-    {status, posts} or the stop state."""
+    {status, posts} or the stop state. A big Page is read part after part (see SEGMENT_POSTS) in this one call."""
     page = fb_page_url(url) or url
+    while True:
+        r = _extract_posts_part(page, name)
+        if r.get("status") != "ok" or not _posts_unfinished(_read(f"posts/{fb_slug(page)}.json", {}) or {}) \
+                or fb_stopped():
+            return r
+
+
+def _extract_posts_part(page, name=None):
     _say(f"Постове: {name or _short(page)} — отварям страницата")
     r = fb_open(page)
     if not isinstance(r, dict) or not r.get("ok"):
@@ -1910,7 +1918,7 @@ def fb_extract_posts(url, name=None):
     posts = _save_posts_part(page, name, posts, before, reason, tries)
     with_c = sum(1 for p in posts if (p.get("comments") or 0) > 0)
     _say(f"✓ Постове на {name or _short(page)}: {len(posts)} ({with_c} с коментари)")
-    return {"status": "ok", "posts": len(posts), "with_comments": with_c}
+    return {"status": "ok", "posts": len(posts), "with_comments": with_c, "reason": reason}
 
 
 def st_count(st, last):

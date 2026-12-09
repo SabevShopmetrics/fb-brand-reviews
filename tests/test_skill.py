@@ -1635,33 +1635,29 @@ def test_a_big_brand_page_is_read_in_parts_jumping_to_the_month_reached(tmp_path
     m, _ = load_helpers(tmp_path)
     page = "https://www.facebook.com/chainpage"
     m._write("brand/chainpage.json", {"location": {"name": "Chain", "url": page}, "status": "ok", "reviews": []})
-    m.fb_open = lambda url: {"ok": True, "state": "ok"}
-    calls, feed = [], {}
+    opened, calls = [], []
+    m.fb_open = lambda url: (opened.append(url), {"ok": True, "state": "ok"})[1]
+    first = [{"permalink": f"{page}/posts/pfbid{i}", "date_full": f"Monday, December {i % 28 + 1}, 2026 at 9:00 AM",
+              "text": f"пост номер {i} " * 3} for i in range(m.SEGMENT_POSTS)]
+    first[-1]["date_full"] = "Monday, September 14, 2026 at 9:00 AM"
+    older = [{"permalink": f"{page}/posts/pfbidOLD", "date_full": "Friday, May 1, 2026 at 9:00 AM", "text": "пролет " * 5}]
+    feed = {"posts": first, "end": False}
 
     def run(expr):
         calls.append(expr)
         if "stampTarget" in expr:
             return None
+        if "goToMonth" in expr:          # the next part: the feed now starts at the month reached
+            feed.update(posts=older, end=True)
+            return {"ok": True}
         if "scrollPosts" in expr:
-            return {"count": len(feed["posts"]), "done": False}
+            return {"count": len(feed["posts"]), "done": feed["end"], "reason": "no_more" if feed["end"] else None}
         if "collectedPosts" in expr:
             return feed["posts"]
-        if "goToMonth" in expr:
-            return {"ok": True}
         return None
     m._run = run
-    feed["posts"] = [{"permalink": f"{page}/posts/pfbid{i}", "date_full": f"Monday, December {i % 28 + 1}, 2026 at 9:00 AM",
-                      "text": f"пост номер {i} " * 3} for i in range(m.SEGMENT_POSTS)]
-    feed["posts"][-1]["date_full"] = "Monday, September 14, 2026 at 9:00 AM"
-    m.fb_extract_posts(page, name="Chain")
-    d = m._read("posts/chainpage.json", {})
-    assert d["reason"] == "segment" and len(d["posts"]) == m.SEGMENT_POSTS
-    assert [p["url"] for p in m.fb_progress()["posts_todo"]] == [page]          # the next part is still to do
-    calls.clear()
-    feed["posts"] = [{"permalink": f"{page}/posts/pfbidOLD", "date_full": "Friday, May 1, 2026 at 9:00 AM", "text": "пролет " * 5}]
-    m._run = lambda e: ({"count": 1, "done": True, "reason": "no_more"} if "scrollPosts" in e else run(e))
-    m.fb_extract_posts(page, name="Chain")
-    assert any("goToMonth(2026, 9)" in c for c in calls)                      # jumped to the month the last part reached
+    m.fb_extract_posts(page, name="Chain")                                  # one call reads both parts
+    assert opened == [page, page] and any("goToMonth(2026, 9)" in c for c in calls)
     d = m._read("posts/chainpage.json", {})
     assert d["reason"] == "no_more" and len(d["posts"]) == m.SEGMENT_POSTS + 1 and d["tries"] == 2
     assert m.fb_progress()["posts_todo"] == []

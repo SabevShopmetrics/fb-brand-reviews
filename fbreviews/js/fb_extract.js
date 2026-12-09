@@ -795,6 +795,19 @@ window.__fbx = (function () {
     return null;
   }
   var stampSeq = 0;
+  // posts already saved by an earlier pass over this Page (the browser dropped mid-way): recognised by their text,
+  // they take the saved date and link without a hover, so a second pass scrolls quickly to where the first stopped
+  var known = {};
+  function knownKey(A) {
+    var sm = A.querySelector('[data-ad-rendering-role="story_message"]');
+    var t = sm ? txt(sm).replace(/\s+/g, ' ').trim().slice(0, 80) : '';
+    return t.length >= 20 ? t : '';
+  }
+  function setKnown(list) {
+    known = {};
+    (list || []).forEach(function (x) { if (x && x.t && x.t.length >= 20) known[x.t.replace(/\s+/g, ' ').trim().slice(0, 80)] = x; });
+    return Object.keys(known).length;
+  }
   function stampTarget(kind) {
     var review = kind === 'review';
     var els = review ? F.posts() : pagePostEls();
@@ -802,6 +815,14 @@ window.__fbx = (function () {
       var A = els[i];
       if (!(review ? isNewReview(A) : isNewUnit(A)) || A.hasAttribute('data-fbx-stamped') || !nearView(A)) continue;
       if (review && !txt(A)) continue;   // a placeholder still loading
+      var kn = !review && knownKey(A) && known[knownKey(A)];
+      if (kn) {
+        if (kn.d) A.setAttribute('data-fbx-date', kn.d);
+        if (kn.h) A.setAttribute('data-fbx-href', kn.h);
+        A.setAttribute('data-fbx-stamped', 'known');
+        accumulateOne(A);
+        continue;
+      }
       var a = stampAnchor(A);
       if (!a) { A.setAttribute('data-fbx-stamped', 'none'); continue; }
       var id = 'p' + Date.now().toString(36) + '_' + (++stampSeq);   // always new: unique across re-injections
@@ -968,6 +989,19 @@ window.__fbx = (function () {
     return acc;
   }
 
+  // Videos and reels scrolled far past keep their buffers: after ~20 min of a reel-heavy brand Page the tab ran out
+  // of memory and the browser connection dropped (Kaufland Bulgaria at 372 posts). Only this page's own players.
+  function freeVideos() {
+    Array.prototype.forEach.call(document.querySelectorAll('video'), function (v) {
+      try {
+        var r = v.getBoundingClientRect();
+        if (r.bottom > -2 * window.innerHeight) return;
+        v.pause();
+        if (v.getAttribute('src')) { v.removeAttribute('src'); v.load(); }
+      } catch (e) { /* a player Facebook already tore down */ }
+    });
+  }
+
   // Scroll the Page timeline, collecting posts as they pass (Facebook empties posts far above the viewport).
   // opts: steps, delayMs, maxPosts, since ('YYYY-MM-DD': stop once posts are older)
   async function scrollPosts(opts) {
@@ -980,6 +1014,7 @@ window.__fbx = (function () {
     if (fresh) steps = 1;   // new layout: one screen at a time, so the helpers can read every post's date first
     for (var i = 0; i < steps && Date.now() - t0 < budget; i++) {
       if (expandVisiblePosts()) await sleep(600);
+      freeVideos();
       acc = accumulatePosts();
       var els = pagePostEls(), lastEl = els[els.length - 1];
       if (fresh) lastEl = els.filter(function (A) { return !A.hasAttribute('data-fbx-stamped'); })[0] || lastEl;
@@ -1161,7 +1196,7 @@ window.__fbx = (function () {
     return { total: total != null ? total : ads.length, ads: ads };
   }
 
-  F.scroll = scroll; F.sweep = sweep; F.needsSweep = needsSweep; F.pageSummary = pageSummary; F.transparency = transparency; F.parsePagePost = parsePagePost; F.pagePostEls = pagePostEls; F.stampTarget = stampTarget; F.readStamp = readStamp; F.stampTip = stampTip; F.scrollPosts = scrollPosts; F.collectedPosts = collectedPosts; F.dateIso = dateIso; F.postDialog = postDialog; F.commentRoot = commentRoot; F.openCommentsPanel = openCommentsPanel; F.hasComments = hasComments; F.expandComments = expandComments; F.postComments = postComments; F.pageId = pageId; F.adsLibrary = adsLibrary; F.webResults = webResults; F.extract = extract; F.extractPost = extractPost; F.pageState = pageState;
+  F.scroll = scroll; F.sweep = sweep; F.needsSweep = needsSweep; F.pageSummary = pageSummary; F.transparency = transparency; F.parsePagePost = parsePagePost; F.pagePostEls = pagePostEls; F.stampTarget = stampTarget; F.setKnown = setKnown; F.readStamp = readStamp; F.stampTip = stampTip; F.scrollPosts = scrollPosts; F.collectedPosts = collectedPosts; F.dateIso = dateIso; F.postDialog = postDialog; F.commentRoot = commentRoot; F.openCommentsPanel = openCommentsPanel; F.hasComments = hasComments; F.expandComments = expandComments; F.postComments = postComments; F.pageId = pageId; F.adsLibrary = adsLibrary; F.webResults = webResults; F.extract = extract; F.extractPost = extractPost; F.pageState = pageState;
   F.searchResults = searchResults; F.tabState = tabState; F.reviewTotal = reviewTotal; F.recommendPct = recommendPct;
   F.reset = function () { window.__fbxAcc = null; window.__fbxState = null; window.scrollTo(0, 0); return true; };
   F.override = null;   // set by the override script: {version, notes}

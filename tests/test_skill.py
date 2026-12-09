@@ -508,6 +508,8 @@ def test_posts_and_comments_helpers(tmp_path):
               "type": "text", "photos": 0, "reactions": 3, "comments": 0, "shares": 0}]
 
     def run(expr):
+        if "stampTarget" in expr:
+            return None                                   # the old layout: no post to hover
         if "scrollPosts" in expr:
             return {"count": 2, "done": True, "reason": "no_more"}
         if "collectedPosts" in expr:
@@ -1579,3 +1581,49 @@ def test_new_timeline_layout_reads_each_post_s_date_by_resting_the_mouse_on_it(t
     assert [mv[1:] for mv in moves] == [(100.0, 200.0), (2.0, 2.0), (100.0, 600.0), (2.0, 2.0)]
     i_tip, i_move = seen.index("__fbx.stampTip()"), seen.index('__fbx.readStamp("a", false)')
     assert i_tip < i_move   # waited for the old tooltip to close before reading the first stamp
+
+
+def test_a_post_scroll_that_lost_the_browser_gets_one_more_try(tmp_path):
+    from fbreviews.pipeline import content_todo, posts_done
+    (tmp_path / "posts").mkdir()
+    (tmp_path / "posts" / "brand.json").write_text(json.dumps({"reason": "errors", "posts": [{"text": "a"}]}))
+    (tmp_path / "posts" / "shop.json").write_text(json.dumps({"reason": "no_more", "posts": []}))
+    (tmp_path / "posts" / "again.json").write_text(json.dumps({"reason": "errors", "tries": 2, "posts": []}))
+    assert posts_done(tmp_path) == {"shop", "again"}      # the brand Page is read once more; a second failure is final
+
+
+def test_a_second_post_pass_knows_the_first_ones_posts_and_keeps_them(tmp_path):
+    m, _ = load_helpers(tmp_path)
+    page = "https://www.facebook.com/chainpage"
+    m._write("brand/chainpage.json", {"location": {"name": "Chain", "url": page}, "status": "ok", "reviews": []})
+    old = [{"permalink": page + "/posts/pfbidOLD", "date_full": "Monday, September 14, 2026 at 10:00 AM",
+            "text": "Есенна промоция за цялото семейство", "comments": 3, "comments_list": [{"author": "A", "text": "x"}]},
+           {"permalink": page + "/posts/pfbidNEW", "date_full": "Tuesday, December 8, 2026 at 6:58 PM",
+            "text": "Коледна реклама с баба и сарми", "comments": 1}]
+    m._write("posts/chainpage.json", {"url": page, "posts": old, "reason": "errors"})
+    assert [p["url"] for p in m.fb_progress()["posts_todo"]] == [page]
+    m.fb_open = lambda url: {"ok": True, "state": "ok"}
+    known = []
+    fresh = [{"permalink": page + "/posts/pfbidNEW", "date_full": "Tuesday, December 8, 2026 at 6:58 PM",
+              "text": "Коледна реклама с баба и сарми", "comments": 4},
+             {"permalink": page + "/posts/pfbidOLDER", "date_full": "Friday, May 1, 2026 at 9:00 AM", "text": "Пролет"}]
+
+    def run(expr):
+        if "setKnown" in expr:
+            known.append(expr)
+            return 2
+        if "stampTarget" in expr:
+            return None
+        if "scrollPosts" in expr:
+            return {"count": 2, "done": True, "reason": "no_more"}
+        if "collectedPosts" in expr:
+            return fresh
+        return None
+    m._run = run
+    m.fb_extract_posts(page, name="Chain")
+    assert known and "Есенна промоция" in known[0]
+    d = m._read("posts/chainpage.json", {})
+    assert [p["permalink"].rsplit("/", 1)[1] for p in d["posts"]] == ["pfbidNEW", "pfbidOLD", "pfbidOLDER"]
+    assert d["posts"][0]["comments"] == 4 and d["tries"] == 2 and d["reason"] == "no_more"
+    assert d["posts"][1]["comments_list"] == [{"author": "A", "text": "x"}]
+    assert m.fb_progress()["posts_todo"] == []

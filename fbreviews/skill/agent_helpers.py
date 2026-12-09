@@ -1688,10 +1688,22 @@ def _saved_pages():
     return out
 
 
+POSTS_TRIES = 2   # a Page whose post scroll ended on a lost browser connection is read once more, from where it was
+
+
+def _posts_unfinished(data):
+    return isinstance(data, dict) and data.get("reason") == "errors" and (data.get("tries") or 1) < POSTS_TRIES
+
+
 def _posts_todo():
     if LITE or not POSTS:
         return []
-    return [p for p in _saved_pages() if not (_WS / "posts" / f"{fb_slug(p['url'])}.json").exists()]
+    out = []
+    for p in _saved_pages():
+        f = _WS / "posts" / f"{fb_slug(p['url'])}.json"
+        if not f.exists() or _posts_unfinished(_read(f"posts/{f.name}", {})):
+            out.append(p)
+    return out
 
 
 def _comments_todo():
@@ -1821,6 +1833,15 @@ def fb_extract_posts(url, name=None):
     opts = {"steps": 6, "delayMs": 1100, "maxPosts": MAX_POSTS, "since": POSTS_SINCE, "budgetMs": 8000}
     deadline, last, st, errors, posts, k = time.time() + SCROLL_MAX_S, -1, {}, 0, [], 0
     elsewhere = _posts_saved_elsewhere(page)
+    prev = _read(f"posts/{fb_slug(page)}.json", {}) or {}
+    before = (prev.get("posts") or []) if _posts_unfinished(prev) else []
+    if before:   # the last pass lost the browser mid-way: its posts are known (no hover again), new ones are added
+        try:
+            _run("__fbx.setKnown(" + json.dumps([{"t": (p.get("text") or "")[:120], "d": p.get("date_full"),
+                                                    "h": p.get("permalink")} for p in before], ensure_ascii=False) + ")")
+        except Exception:
+            pass
+        _say(f"  продължавам: {len(before)} поста вече са записани от предишния опит")
     while time.time() < deadline:
         try:
             _stamp_posts()
@@ -1863,13 +1884,23 @@ def fb_extract_posts(url, name=None):
     if older:   # the last scroll step passes the cut-off by a few posts: only the last year is kept
         posts = [p for p in posts if p not in older]
         _say(f"  {len(older)} поста са по-стари от {POSTS_SINCE} — не ги пазя")
+    if before:   # union with the earlier pass: this pass's copy of a post wins (fresher counts), none is lost
+        old = {_post_key(p["permalink"]): p for p in before if p.get("permalink")}
+        for p in posts:   # comments already read for a post stay with it
+            o = old.get(_post_key(p.get("permalink"))) if p.get("permalink") else None
+            if o and p.get("comments_list") is None and o.get("comments_list") is not None:
+                p["comments_list"] = o["comments_list"]
+        seen = {_post_key(p.get("permalink")) for p in posts if p.get("permalink")}
+        posts = posts + [p for p in before if not p.get("permalink") or _post_key(p["permalink"]) not in seen]
+        posts.sort(key=lambda p: _date_iso(p.get("date_full")) or "", reverse=True)
     pid = None
     try:
         pid = _run("__fbx.pageId()")
     except Exception:
         pass
     _write(f"posts/{fb_slug(page)}.json", {"url": page, "name": name, "page_id": pid, "posts": posts,
-                                         "reason": st.get("reason") or "time_limit", "at": time.time()})
+                                         "reason": st.get("reason") or "time_limit", "at": time.time(),
+                                         "tries": (prev.get("tries") or 1) + 1 if before else 1})
     with_c = sum(1 for p in posts if (p.get("comments") or 0) > 0)
     _say(f"✓ Постове на {name or _short(page)}: {len(posts)} ({with_c} с коментари)")
     return {"status": "ok", "posts": len(posts), "with_comments": with_c}

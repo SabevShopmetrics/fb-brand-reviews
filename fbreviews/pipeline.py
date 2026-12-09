@@ -321,9 +321,26 @@ def _content_pages(ws: Path) -> dict:
     return pages
 
 
+POSTS_TRIES = 2   # same as agent_helpers: a post scroll that lost the browser is read once more
+
+
+def posts_done(ws: Path) -> set[str]:
+    """Slugs of the Pages whose posts are read: a posts file, unless its scroll ended on a lost browser connection
+    and it has not had its second try yet."""
+    out = set()
+    for f in (ws / "posts").glob("*.json") if (ws / "posts").exists() else []:
+        try:
+            d = json.loads(f.read_text())
+        except (OSError, ValueError):
+            d = {}
+        if not (isinstance(d, dict) and d.get("reason") == "errors" and (d.get("tries") or 1) < POSTS_TRIES):
+            out.add(f.stem)
+    return out
+
+
 def content_todo_pages(ws: Path) -> list[dict]:
-    """[{name, url}] of the Pages still without a posts file."""
-    have = {f.stem for f in (ws / "posts").glob("*.json")} if (ws / "posts").exists() else set()
+    """[{name, url}] of the Pages still without a posts file (or with an unfinished one)."""
+    have = posts_done(ws)
     return [v for k, v in _content_pages(ws).items() if k not in have]
 
 
@@ -368,7 +385,7 @@ def content_todo(ws: Path) -> dict:
     """Phase 3 / 4 work left: saved Pages without a posts file, posts with comments not read yet (the last year)."""
     since = window_since()
     pages = set(_content_pages(ws))
-    have = {f.stem for f in (ws / "posts").glob("*.json")} if (ws / "posts").exists() else set()
+    have = posts_done(ws)
     unread, read = set(), set()  # by post: a post shown on several Pages is read once
     for f in (ws / "posts").glob("*.json") if (ws / "posts").exists() else []:
         try:

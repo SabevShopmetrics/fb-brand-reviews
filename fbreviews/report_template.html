@@ -475,7 +475,12 @@ function statsOf(D) {
 }
 
 /* ---------- one brand: a scope (whole brand / main Page / one location) × country × period, eight sections ---------- */
+// saved photos are "media/<key>.jpg" next to the brand's report.html: the dashboard (output/index.html) is one folder
+// up, so there they need the run's path in front (else every saved photo 404s and the gallery looks empty)
+let FILEBASE = '';
+const fileUrl = f => f && !/^(https?:|data:|\/)/.test(f) ? FILEBASE + f : f;
 function mount(set) {
+  FILEBASE = set.path ? set.path.replace(/\/?$/, '/') : '';
 const D = set.data, y0 = new Date(D.generated_at || Date.now()).getFullYear(), I = D.insights || {}, refDate = new Date(D.generated_at || Date.now());
 const PAGES = [...(D.brand_sections || []).map(p => ({...p, _brand: true})), ...(D.locations || [])].map((p, i) => ({...p, _i: i}));
 const countryOf = p => (p.location && p.location.country) || (p._brand ? 'Глобална' : 'Без държава');
@@ -697,6 +702,7 @@ function photos(posts, comments) {
       _media: isVid(x) && n === 0 ? 'видео' : 'снимка', _post: x.summary || (x.text || '').slice(0, 120)})))
     .concat(comments.flatMap(c => (c.images || []).map(i => ({...i, _link: c._post && c._post.permalink, _date: c._date, _from: 'коментар',
       _page: c._post && c._post._page, _media: 'снимка', _post: (c.text || '').slice(0, 120)}))));
+  all.forEach(i => { if (i.file) i.file = fileUrl(i.file); });
   mediaList(all.filter(i => i.description));
   const seen = all.filter(i => i.description);
   if (!seen.length) { none($('photoKinds'), all.length ? `${fmt(all.length)} снимки — още не са описани от модела` : 'Няма снимки в постовете за този обхват'); $('photoGal').innerHTML = ''; return; }

@@ -354,8 +354,10 @@ window.__fbx = (function () {
       // Facebook fills placeholders only when they enter the viewport: walk down gradually, not straight to the end.
       var ps = F.posts();
       var firstEmpty = ps.filter(function (p) { return !txt(p); })[0];
-      var target = firstEmpty || ps[ps.length - 1];
-      if (target && !freshLayout) target.scrollIntoView({ block: 'center' });
+      // new layout: never jump past a review whose date is not read yet (the helpers hover it before the next call)
+      var unread = freshLayout ? ps.filter(function (p) { return txt(p) && !p.hasAttribute('data-fbx-stamped'); })[0] : null;
+      var target = firstEmpty || unread || ps[ps.length - 1];
+      if (target) target.scrollIntoView({ block: 'center' });
       window.scrollBy(0, Math.round(window.innerHeight * 0.8));
       await sleep(firstEmpty ? delay * 2 : delay);   // a placeholder is still loading: give it time
       var clicked = F.clickExpanders();
@@ -953,7 +955,8 @@ window.__fbx = (function () {
       if (expandVisiblePosts()) await sleep(600);
       acc = accumulatePosts();
       var els = pagePostEls(), lastEl = els[els.length - 1];
-      if (lastEl && !fresh) lastEl.scrollIntoView({ block: 'center' });
+      if (fresh) lastEl = els.filter(function (A) { return !A.hasAttribute('data-fbx-stamped'); })[0] || lastEl;
+      if (lastEl) lastEl.scrollIntoView({ block: 'center' });
       window.scrollBy(0, Math.round(window.innerHeight * 0.85));
       await sleep(delay);
       acc = accumulatePosts();

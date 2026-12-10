@@ -1661,3 +1661,19 @@ def test_a_big_brand_page_is_read_in_parts_jumping_to_the_month_reached(tmp_path
     d = m._read("posts/chainpage.json", {})
     assert d["reason"] == "no_more" and len(d["posts"]) == m.SEGMENT_POSTS + 1 and d["tries"] == 2
     assert m.fb_progress()["posts_todo"] == []
+
+
+def test_a_big_brand_that_still_makes_progress_is_never_marked_done_after_three_runs():
+    # Dec 2026: Kaufland had comments under 375 posts left after 2 runs; a 3rd run would have ended it as "done"
+    import re
+    import subprocess
+    q = (Path(__file__).resolve().parents[1] / "scripts" / "queue.sh").read_text()
+    pat = re.search(r'^PROGRESS="([^"]+)"', q, re.M).group(1)
+    assert q.index('grep -qE "$PROGRESS"') < q.index('[ $tries -lt 3 ]')
+    for log, moved in (("   • 16:12:09 Коментари: пост 70/445 на Kaufland Bulgaria (7 коментара)\n", True),
+                       ("   • 21:16:11 ✓ Постове на Kaufland Bulgaria: 1509 (991 с коментари)\n", True),
+                       ("Съдържание, рунд 9: постове за 0 страници, коментари под 375 поста…\n"
+                        "ERROR    [browser_use.agent.service] ModelConnectionError: Connection error.\n"
+                        "   3 рунда без напредък в съдържанието — спирам и правя отчет.\n", False)):
+        r = subprocess.run(["grep", "-qE", pat], input=log.encode(), check=False)
+        assert (r.returncode == 0) is moved, log

@@ -58,13 +58,15 @@ wait_ready() {
   done
 }
 
+# lines a run prints only when it saved new data (a location, a Page's posts, the comments of a post)
+PROGRESS="Коментари: пост [0-9]+/|✓ Записах|✓ Постове на"
 say "опашка: $Q"
 while true; do
   [ -f output/QUEUE_STOP ] && { say "QUEUE_STOP — спирам опашката"; rm -f output/QUEUE_STOP; exit 0; }
   line=$(grep -v '^\s*#' "$Q" | grep -v '^\s*$' | head -1)
   [ -z "$line" ] && { say "опашката е празна — край"; exit 0; }
   brand="${line#FRESH }"; fresh_run=""; [ "$brand" != "$line" ] && fresh_run=1
-  tries=0; bad=0
+  tries=0; bad=0; progressed=0
   wait_free
   # a brand finished in the last 3 days (nothing left to collect) is not run again
   fresh=$(.venv/bin/python - "$brand" <<'PY'
@@ -120,6 +122,14 @@ PY
     fi
     .venv/bin/python -m fbreviews dashboard >/dev/null 2>&1
     left=$(.venv/bin/python -m fbreviews resume-target "$brand" 2>/dev/null)
+    # a big brand needs many runs (e.g. Kaufland: comments under 600+ posts): a run that read something is not a
+    # failed try, only runs that read nothing count toward the 3 (with a high cap, so it can never loop for ever)
+    if [ -n "$left" ] && grep -qE "$PROGRESS" "$log" && [ $progressed -lt 40 ]; then
+      progressed=$((progressed + 1))
+      say "  $brand не е довършен ($left), но напредна — продължавам"
+      tries=0
+      continue
+    fi
     if [ -n "$left" ] && [ $tries -lt 3 ]; then
       say "  $brand не е довършен ($left) — пускам пак"
       continue

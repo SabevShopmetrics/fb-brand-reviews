@@ -1680,3 +1680,34 @@ def test_a_big_brand_that_still_makes_progress_is_never_marked_done_after_three_
                         "   3 рунда без напредък в съдържанието — спирам и правя отчет.\n", False)):
         r = subprocess.run(["grep", "-qE", pat], input=log.encode(), check=False)
         assert (r.returncode == 0) is moved, log
+
+
+def test_a_sweep_that_times_out_keeps_the_reviews_already_loaded(tmp_path):
+    # Dec 2026, McDonald's: "Runtime.evaluate timed out" in __fbx.sweep lost 370 loaded reviews; the Page was read again
+    m, _ = load_helpers(tmp_path)
+    m._stamp_posts = lambda **k: None
+    calls = []
+
+    def run(expr):
+        calls.append(expr.split("(")[0])
+        if expr.startswith("__fbx.scroll"):
+            return {"count": 370, "done": True, "reason": "reached_total"}
+        if expr.startswith("__fbx.needsSweep"):
+            return {"reviews": 370, "need": 260}
+        if expr.startswith("__fbx.sweep"):
+            raise RuntimeError("Runtime.evaluate timed out; expression: __fbx.sweep({...})")
+        if expr.startswith("__fbx.extract"):
+            return {"reviews": [{"reviewer": f"r{i}"} for i in range(370)], "diagnostics": {}}
+        return {}
+    m._run = run
+    reviews, diag = m._collect_live({"maxReviews": 100000})
+    assert len(reviews) == 370 and diag["sweep"] == {"stopped": "page_timeout"}
+    assert calls.count("__fbx.sweep") == 1
+
+    def broken(expr):   # a real script error is still raised, not hidden
+        if expr.startswith("__fbx.sweep"):
+            raise RuntimeError("TypeError: x is not a function")
+        return run(expr)
+    m._run = broken
+    with pytest.raises(RuntimeError):
+        m._collect_live({"maxReviews": 100000})

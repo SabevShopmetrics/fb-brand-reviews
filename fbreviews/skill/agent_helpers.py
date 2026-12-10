@@ -900,7 +900,14 @@ def _collect_live(opts, reset=False):
     last_count = -1
     while time.time() < deadline:
         _stamp_posts(kind="review")
-        st = _run("__fbx.scroll(" + json.dumps(opts) + ")") or {}
+        try:
+            st = _run("__fbx.scroll(" + json.dumps(opts) + ")") or {}
+        except RuntimeError as e:   # a slow, heavy page: keep what is loaded instead of losing it all
+            if not _eval_timeout(e):
+                raise
+            _say("  страницата не отговори навреме при скролването — вадя заредените досега")
+            st = {**st, "done": False, "reason": "page_timeout"}
+            break
         if st.get("count") != last_count:
             last_count = st.get("count")
             _say(f"  зареждам ревюта: {st.get('count')}/{st.get('target') if (st.get('target') or 0) < 100000 else '?'}")
@@ -915,19 +922,39 @@ def _collect_live(opts, reset=False):
         _say(f"  второ минаване по списъка за отговорите на страницата ({need.get('need', '?') if isinstance(need, dict) else '?'} ревюта с коментари)…")
         first = True
         while time.time() < deadline:   # short chunks: one js() call must finish within ~25 s
-            sw = _run("__fbx.sweep(" + json.dumps({**opts, "restart": first, "chunkMs": 12000,
-                                                    "maxMs": int(max(30, min(1800, deadline - time.time())) * 1000)}) + ")") or {}
+            try:
+                sw = _run("__fbx.sweep(" + json.dumps({**opts, "restart": first, "chunkMs": 12000,
+                                                        "maxMs": int(max(30, min(1800, deadline - time.time())) * 1000)}) + ")") or {}
+            except RuntimeError as e:
+                # Dec 2026, McDonald's: one sweep call timed out and the 370 reviews already loaded were lost, so
+                # the whole Page was read again (an hour of loads); now the sweep ends and the loaded ones are kept
+                if not _eval_timeout(e):
+                    raise
+                _say("  второто минаване спря (страницата не отговори навреме) — пазя прочетеното")
+                sw = {"stopped": "page_timeout"}
+                break
             first = False
             if not isinstance(sw, dict):
                 sw = {}
             if sw.get("done") or not sw:
                 break
-    data = _run("__fbx.extract(" + json.dumps(opts) + ")") or {}
+    try:
+        data = _run("__fbx.extract(" + json.dumps(opts) + ")") or {}
+    except RuntimeError as e:   # the page was just busy: one more try after a short rest
+        if not _eval_timeout(e):
+            raise
+        time.sleep(10)
+        data = _run("__fbx.extract(" + json.dumps(opts) + ")") or {}
     diag = data.get("diagnostics", {}) or {}
     diag["sweep"] = sw
     diag["scroll_reason"] = st.get("reason") or ("time_limit" if not st.get("done") else None)
     diag["scroll"] = {k: st.get(k) for k in ("count", "target", "stable", "nudges", "waited_ms")}
     return data.get("reviews", []) or [], diag
+
+
+def _eval_timeout(e):
+    """True for the browser's 'Runtime.evaluate timed out' (a heavy page), not for a script error."""
+    return "timed out" in str(e).lower()
 
 
 def _guard(res, max_reviews):

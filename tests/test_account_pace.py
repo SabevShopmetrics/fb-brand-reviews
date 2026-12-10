@@ -1,6 +1,8 @@
 """The account-wide pace: limits, day and night, breaks and how it backs off on Facebook's signals."""
 from datetime import datetime
 
+import pytest
+
 from fbreviews.skill import account_pace as ap
 
 
@@ -140,3 +142,12 @@ def test_pages_counted_earlier_in_the_day_never_take_the_night_s_share():
     st["resume_at"] = 0
     assert ap.check(st, at(f"{MON} 23:30"), Low())["ok"]
     assert ap.band_cap(st, at(f"{MON} 23:30")) == 40         # the night keeps its 40
+
+
+def test_a_person_can_choose_the_level_and_the_week_count_starts_again():
+    st = ap.new_state(1000.0)
+    ap.set_level(st, "fast", 5000.0)
+    assert ap.level_of(st)["name"] == "fast" and st["level_since"] == 5000.0
+    with pytest.raises(ValueError):
+        ap.set_level(st, "turbo", 6000.0)
+    assert ap.level_of(st)["name"] == "fast"

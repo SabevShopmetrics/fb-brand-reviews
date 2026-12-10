@@ -119,6 +119,14 @@ def _maybe_level_up(st, now):
         st["level_since"] = now
 
 
+def set_level(st, name, now):
+    """A person's choice of level (e.g. 'fast'); the 7-day count for the next step starts again."""
+    names = [lv["name"] for lv in LEVELS]
+    if name not in names:
+        raise ValueError(f"unknown level {name!r}: {', '.join(names)}")
+    st["level"], st["level_since"] = names.index(name), now
+
+
 def cap_today(st, now):
     lv = level_of(st)
     return lv["day"] // 2 if st.get("halve_day") == day_key(now) else lv["day"]

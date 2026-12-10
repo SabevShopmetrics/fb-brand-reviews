@@ -114,9 +114,9 @@ def main(argv: list[str] | None = None) -> int:
     db = sub.add_parser("dashboard", help="output/index.html — всички извлечени брандове с табове")
     db.add_argument("--out", type=Path, default=Path("output"))
 
-    pc = sub.add_parser("pace", help="темпото на акаунта: show | wait | release [--now] | hold <kind>")
-    pc.add_argument("action", nargs="?", default="show", choices=("show", "wait", "release", "hold", "auto"))
-    pc.add_argument("kind", nargs="?", default="restricted", help="за hold: restricted | login | checkpoint")
+    pc = sub.add_parser("pace", help="темпото на акаунта: show | wait | release [--now] | hold <kind> | level <name>")
+    pc.add_argument("action", nargs="?", default="show", choices=("show", "wait", "release", "hold", "auto", "level"))
+    pc.add_argument("kind", nargs="?", default="restricted", help="за hold: restricted | login | checkpoint; за level: warmup1 | warmup2 | warmup3 | fast | max")
     pc.add_argument("--now", action="store_true", help="release без 24-те часа почивка")
     pc.add_argument("--out", type=Path, default=Path("output"))
 
@@ -158,6 +158,9 @@ def main(argv: list[str] | None = None) -> int:
             ap.save(path, st)
         elif a.action == "hold":
             ap.record_signal(st, a.kind, now)
+            ap.save(path, st)
+        elif a.action == "level":
+            ap.set_level(st, a.kind, now)
             ap.save(path, st)
         print(ap.describe(st, now))
         return 0

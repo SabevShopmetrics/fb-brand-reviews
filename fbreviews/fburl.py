@@ -116,7 +116,11 @@ _BRAND_COUNTRY = {"българия": "Bulgaria", "bulgaria": "Bulgaria", "bg": 
                   "сърбия": "Serbia", "serbia": "Serbia", "србија": "Serbia", "македония": "North Macedonia",
                   "macedonia": "North Macedonia", "турция": "Turkey", "turkey": "Turkey", "türkiye": "Turkey",
                   "hungary": "Hungary", "magyarország": "Hungary", "унгария": "Hungary", "uk": "United Kingdom",
-                  "usa": "United States", "germany": "Germany", "deutschland": "Germany", "германия": "Germany"}
+                  "usa": "United States", "germany": "Germany", "deutschland": "Germany", "германия": "Germany",
+                  "poland": "Poland", "polska": "Poland", "полша": "Poland", "czech": "Czech Republic",
+                  "czechia": "Czech Republic", "česko": "Czech Republic", "чехия": "Czech Republic",
+                  "slovakia": "Slovakia", "slovensko": "Slovakia", "словакия": "Slovakia", "croatia": "Croatia",
+                  "hrvatska": "Croatia", "хърватия": "Croatia", "moldova": "Moldova", "молдова": "Moldova"}
 
 
 def country_from_brand(brand: str) -> str | None:

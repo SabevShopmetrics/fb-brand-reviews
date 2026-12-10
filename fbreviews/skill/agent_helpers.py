@@ -111,7 +111,10 @@ _COUNTRY_EN = {"us": "United States", "usa": "United States", "uk": "United King
                "england": "United Kingdom", "scotland": "United Kingdom", "wales": "United Kingdom",
                "northern ireland": "United Kingdom", "great britain": "United Kingdom", "britain": "United Kingdom",
                "deutschland": "Germany", "the netherlands": "Netherlands", "uae": "United Arab Emirates",
-               "türkiye": "Turkey", "românia": "Romania", "ελλάδα": "Greece"}
+               "türkiye": "Turkey", "românia": "Romania", "ελλάδα": "Greece", "czechia": "Czech Republic",
+               "česká republika": "Czech Republic", "česko": "Czech Republic", "polska": "Poland",
+               "hrvatska": "Croatia", "slovensko": "Slovakia", "slovenská republika": "Slovakia",
+               "republica moldova": "Moldova"}
 # an address's last part counts as a country only when it is one ('London W1D 2LT', '10178 Berlin' are not)
 _KNOWN_COUNTRIES = set(_COUNTRY_BG.values()) | set(_COUNTRY_EN.values()) | set(
     "United States|Canada|Mexico|Brazil|Argentina|Chile|Colombia|Peru|Ecuador|Venezuela|Panama|Costa Rica|Guatemala|"

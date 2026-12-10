@@ -772,6 +772,9 @@ def test_brand_name_with_a_country_limits_the_run_to_that_country():
     assert country_from_brand("Starbucks България") == "Bulgaria"
     assert country_from_brand("Costa Coffee") is None
     assert country_from_brand("Five Guys") is None
+    assert country_from_brand("Kaufland Česko") == "Czech Republic"
+    assert country_from_brand("Kaufland Hrvatska") == "Croatia"
+    assert country_from_brand("Kaufland Polska") == "Poland"
 
 
 def test_locations_from_another_country_are_refused(tmp_path):

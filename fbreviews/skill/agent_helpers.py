@@ -1629,6 +1629,23 @@ def fb_add_brand_pages(items):
     return out
 
 
+BRAND_MIN_FOLLOWERS = 300
+
+
+def _count(text):
+    """'1' → 1, '36,837' → 36837, '1.2K' / '456 хил.' → 1200 / 456000; None when there is no number."""
+    m = re.match(r"\s*([\d.,\s]*\d)\s*(хил\.|млн\.|[KkMm])?", str(text or "").replace("\xa0", " "))
+    if not m:
+        return None
+    num, unit = m.group(1).replace(" ", ""), (m.group(2) or "").lower()
+    if not unit and re.fullmatch(r"\d{1,3}([.,]\d{3})+", num):
+        num = re.sub(r"[.,]", "", num)
+    try:
+        return int(float(num.replace(",", ".")) * {"хил.": 1e3, "k": 1e3, "млн.": 1e6, "m": 1e6}.get(unit, 1))
+    except ValueError:
+        return None
+
+
 def fb_brand_pages():
     return _read("brand_pages.json", [])
 
@@ -1642,6 +1659,15 @@ def fb_extract_brand(url, name=None, max_reviews=None):
     summary = fb_page_summary(page)
     if summary.get("state") in ("login_required", "blocked", "stopped", "cap_reached"):
         return {"status": summary["state"], "url": page, "reason": summary.get("reason")}
+    fol = _count(summary.get("followers"))
+    if fol is not None and fol < BRAND_MIN_FOLLOWERS and not summary.get("review_total"):
+        # Leon UK: a one-follower grocery Page of a private person was taken for the chain's Page
+        _write("brand_pages.json", [b for b in fb_brand_pages() if b.get("url") != page])
+        _say(f"  {summary.get('name') or _short(page)} има {summary.get('followers')} последователи — не е "
+             f"официалната страница на бранда, не я извличам")
+        return {"status": "not_brand", "url": page, "followers": summary.get("followers"),
+                "note": "not the brand's own Page (too few followers). Search the bare brand name for its real Page; "
+                        "if none is found, go on without a brand Page."}
     entry = next((b for b in fb_brand_pages() if b.get("url") == page), {})
     scope = entry.get("scope")
     if entry.get("found_by") == "store_pages":

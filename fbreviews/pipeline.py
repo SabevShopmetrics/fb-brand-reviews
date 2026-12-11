@@ -451,14 +451,34 @@ MINOR_BRAND_PAGE_RATIO = 0.05
 
 
 def _followers(text: str | None) -> int | None:
-    m = re.match(r"\s*([\d.,]+)\s*(хил\.|млн\.|[KkMm])?", str(text or "").replace("\xa0", " "))
+    m = re.match(r"\s*([\d.,\s]*\d)\s*(хил\.|млн\.|[KkMm])?", str(text or "").replace("\xa0", " "))
     if not m:
         return None
+    num, unit = m.group(1).replace(" ", ""), (m.group(2) or "").lower()
+    if not unit and re.fullmatch(r"\d{1,3}([.,]\d{3})+", num):
+        num = re.sub(r"[.,]", "", num)   # '36,837' / '1.234' are thousands, not decimals
     try:
-        v = float(m.group(1).replace(",", "."))
+        v = float(num.replace(",", "."))
     except ValueError:
         return None
-    return int(v * {"хил.": 1e3, "k": 1e3, "млн.": 1e6, "m": 1e6}.get((m.group(2) or "").lower(), 1))
+    return int(v * {"хил.": 1e3, "k": 1e3, "млн.": 1e6, "m": 1e6}.get(unit, 1))
+
+
+BRAND_MIN_FOLLOWERS = 300   # a chain's own Page has thousands; one with a handful is someone else's small Page
+
+
+def drop_tiny_brand_pages(brand_results: list[LocationResult], progress=print) -> list[LocationResult]:
+    """A 'brand Page' with under 300 followers and no reviews is not the chain's Page (Leon UK: a one-follower grocery
+    Page of a private person was picked from a noisy search) — it is left out of the report."""
+    keep = []
+    for r in brand_results:
+        f = _followers(r.location.followers)
+        if f is not None and f < BRAND_MIN_FOLLOWERS and not r.reviews:
+            progress(f"Страницата {r.location.name} ({r.location.followers} последователи) не е официалната "
+                     f"страница на бранда — изключвам я")
+            continue
+        keep.append(r)
+    return keep
 
 
 def drop_minor_brand_pages(brand_results: list[LocationResult], ws: Path, progress=print) -> list[LocationResult]:
@@ -603,7 +623,7 @@ def write_country_reports(report: BrandReport, run_dir: Path) -> list[Path]:
 async def finalize(run_dir: Path, brand: str, s: Settings, use_llm: bool = True, interim: bool = False) -> BrandReport:
     _mark_final(run_dir, False)  # until this report is written, the run is not finished (a hang here must be resumed)
     loaded = load_results(run_dir, "brand")
-    brand_results = drop_dead_brand_pages(drop_minor_brand_pages(loaded, run_dir / "workspace"))
+    brand_results = drop_tiny_brand_pages(drop_dead_brand_pages(drop_minor_brand_pages(loaded, run_dir / "workspace")))
     left_out = {normalize_page_url(r.location.url) or r.location.url for r in loaded if r not in brand_results}
     results = dedupe_pages(brand_results, load_results(run_dir))
     apply_window(brand_results + results)

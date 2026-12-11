@@ -1711,3 +1711,24 @@ def test_a_sweep_that_times_out_keeps_the_reviews_already_loaded(tmp_path):
     m._run = broken
     with pytest.raises(RuntimeError):
         m._collect_live({"maxReviews": 100000})
+
+
+def test_a_brand_page_with_a_handful_of_followers_is_not_the_chains_page(tmp_path):
+    from fbreviews.models import LocationPage, LocationResult
+    from fbreviews.pipeline import _followers, drop_tiny_brand_pages
+    # Leon UK: "Leon UK", a Grocery Store Page with 1 follower (a private person's), was taken for LEON's own Page
+    tiny = LocationResult(location=LocationPage(name="Leon UK", url="https://www.facebook.com/profile.php?id=615",
+                                                followers="1"), status="summary_only", is_brand=True)
+    real = LocationResult(location=LocationPage(name="McDonald's", url="https://www.facebook.com/McDonalds",
+                                                followers="36,837"), status="summary_only", is_brand=True)
+    unknown = LocationResult(location=LocationPage(name="X", url="https://www.facebook.com/x"), status="summary_only",
+                             is_brand=True)
+    assert drop_tiny_brand_pages([tiny, real, unknown], progress=lambda *_: None) == [real, unknown]
+    assert [_followers(x) for x in ("1", "36,837", "1.2K", "456 хил.", "12 345")] == [1, 36837, 1200, 456000, 12345]
+    # the agent's side: such a Page is not extracted at all (no review scroll, no posts)
+    m, _ = load_helpers(tmp_path)
+    m._write("brand_pages.json", [{"name": "Leon UK", "url": "https://www.facebook.com/profile.php?id=615"}])
+    m.fb_page_summary = lambda page: {"state": "ok", "name": "Leon UK", "followers": "1"}
+    m._extract_reviews = lambda *a, **k: (_ for _ in ()).throw(AssertionError("reviews of a tiny Page were read"))
+    r = m.fb_extract_brand("https://www.facebook.com/profile.php?id=615")
+    assert r["status"] == "not_brand" and m.fb_brand_pages() == []

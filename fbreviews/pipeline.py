@@ -629,6 +629,10 @@ async def finalize(run_dir: Path, brand: str, s: Settings, use_llm: bool = True,
     loaded = load_results(run_dir, "brand")
     brand_results = drop_tiny_brand_pages(drop_dead_brand_pages(drop_minor_brand_pages(loaded, run_dir / "workspace")))
     left_out = {normalize_page_url(r.location.url) or r.location.url for r in loaded if r not in brand_results}
+    try:  # Pages refused as another country's / the global one (the agent may still name them in its summary)
+        left_out |= {normalize_page_url(u) or u for u in json.loads((run_dir / "workspace" / "brand_refused.json").read_text())}
+    except (OSError, ValueError, TypeError):
+        pass
     results = dedupe_pages(brand_results, load_results(run_dir))
     apply_window(brand_results + results)
     from .media import attach as attach_photos

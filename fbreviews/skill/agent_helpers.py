@@ -1595,7 +1595,7 @@ def fb_add_brand_pages(items):
     known = {b["url"] for b in pages}
     target = _norm_country(_CFG.get("country")) if str(_CFG.get("country") or "all").lower() not in (
         "all", "world", "всички") else None
-    added, refused = 0, []
+    added, refused, refused_urls = 0, [], set()
     for it in items or []:
         url = fb_page_url((it or {}).get("url", ""))
         if not url or url in known:
@@ -1603,6 +1603,7 @@ def fb_add_brand_pages(items):
         c = _brand_page_country(it)
         if target and c and c.lower() != target.lower():  # 'dm България' → not dm Deutschland
             refused.append(f"{it.get('name') or _short(url)} ({c})")
+            refused_urls.add(url)
             continue
         pages.append({"name": it.get("name"), "url": url, "scope": it.get("scope")})
         _say(f"Официална страница на бранда: {it.get('name') or _short(url)}")
@@ -1614,8 +1615,11 @@ def fb_add_brand_pages(items):
         if world:
             pages = [b for b in pages if b not in world]
             refused += [f"{b.get('name') or _short(b['url'])} (global)" for b in world]
+            refused_urls |= {b["url"] for b in world}
             added -= len([b for b in world if b["url"] not in {x["url"] for x in _read("brand_pages.json", [])}])
     _write("brand_pages.json", pages)
+    if refused_urls:  # remembered, so the agent cannot extract one later (Kaufland Polska read the German Page)
+        _write("brand_refused.json", sorted(set(_read("brand_refused.json", [])) | refused_urls))
     # a brand page that slipped into the location list is moved out of it
     locs = _read("locations.json", [])
     kept = [l for l in locs if l.get("url") not in known]
@@ -1655,6 +1659,10 @@ def fb_extract_brand(url, name=None, max_reviews=None):
     website, % recommend, number of reviews) and — when logged in (not lite) — its reviews with the Page's replies,
     exactly like a location. Returns what was saved, or the stop state."""
     page = fb_page_url(url) or url
+    if page in _read("brand_refused.json", []) and page not in {b.get("url") for b in fb_brand_pages()}:
+        _say(f"  {name or _short(page)} е страница на бранда за друга държава / глобална — не е част от този рунд")
+        return {"status": "other_country", "url": page,
+                "note": "this Page was left out as another country's (or the global) Page; do not extract it"}
     _say(f"Бранд: извличам „{name or _short(page)}“ (отделен раздел)")
     summary = fb_page_summary(page)
     if summary.get("state") in ("login_required", "blocked", "stopped", "cap_reached"):

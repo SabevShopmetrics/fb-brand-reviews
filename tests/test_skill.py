@@ -830,6 +830,13 @@ def test_brand_pages_of_another_country_are_refused(tmp_path):
     r = m2.fb_add_brand_pages([{"name": "KFC (@KFC.Bulgaria)", "url": "https://www.facebook.com/KFC.Bulgaria",
                                 "scope": "Bulgaria"}])
     assert [b["url"].rsplit("/", 1)[-1] for b in m2.fb_brand_pages()] == ["KFC.Bulgaria"] and r["refused"]
+    # Kaufland Polska: the agent extracted the refused global (German) Page anyway; now it is not even opened
+    m2.fb_page_summary = lambda page: (_ for _ in ()).throw(AssertionError("a refused Page was opened"))
+    for refused_page in ("https://www.facebook.com/KFC", "https://www.facebook.com/dmRomania"):
+        mm = m2 if "KFC" in refused_page else m
+        mm.fb_page_summary = m2.fb_page_summary
+        assert mm.fb_extract_brand(refused_page)["status"] == "other_country"
+    assert not list((tmp_path / "kfc").rglob("brand/*.json"))
     m._CFG["country"] = "all"
     assert m.fb_add_brand_pages([{"name": "dm Deutschland", "url": "https://www.facebook.com/dm.Deutschland"}])["added"] == 1
 

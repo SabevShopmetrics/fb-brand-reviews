@@ -526,6 +526,10 @@ window.__fbx = (function () {
   function tabState(diagCount) {
     var body = txt(document.body);
     if (/(все още няма (оценка|отзиви)|no reviews yet|няма отзиви|\(0 (отзива|reviews)\))/i.test(body)) return 'no_reviews';
+    // "No reviews" on its own line + "Be the first to leave one." (English UI, 2026): no reviews, unless a
+    // "% recommend" is shown, which means there are some and the list did not load
+    if ((/(?:^|\n)\s*no reviews\s*(?:\n|$)/i.test(body) || /be the first to (leave one|review|recommend)/i.test(body))
+        && !/(\d+% (препоръка|recommend))/i.test(body) && !diagCount) return 'no_reviews';
     if (!/(reviews|отзиви|sk=reviews)/i.test(location.href)) return 'reviews_disabled';
     if (/(\d+% (препоръка|recommend))/i.test(body) && !diagCount) return 'unknown';
     return diagCount ? 'ok' : 'unknown';
@@ -1224,7 +1228,7 @@ window.__fbx = (function () {
       ads.push(ad);
       i = j - 1;
     }
-    return { total: total != null ? total : ads.length, ads: ads };
+    return { total: total != null ? total : (ads.length || null), ads: ads };
   }
 
   F.scroll = scroll; F.sweep = sweep; F.needsSweep = needsSweep; F.pageSummary = pageSummary; F.transparency = transparency; F.parsePagePost = parsePagePost; F.pagePostEls = pagePostEls; F.stampTarget = stampTarget; F.setKnown = setKnown; F.goToMonth = goToMonth; F.readStamp = readStamp; F.stampTip = stampTip; F.scrollPosts = scrollPosts; F.collectedPosts = collectedPosts; F.dateIso = dateIso; F.postDialog = postDialog; F.commentRoot = commentRoot; F.openCommentsPanel = openCommentsPanel; F.hasComments = hasComments; F.expandComments = expandComments; F.postComments = postComments; F.pageId = pageId; F.adsLibrary = adsLibrary; F.webResults = webResults; F.extract = extract; F.extractPost = extractPost; F.pageState = pageState;

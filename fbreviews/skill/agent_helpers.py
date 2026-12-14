@@ -571,6 +571,9 @@ PAGE_KEYS = ("category", "followers", "price", "website", "phone", "address", "e
 DETAIL_KEYS = ("created", "name_changes", "ads_running", "admin_countries", "ads_active", "page_id")
 PAGE_DETAILS = bool(_CFG.get("page_details", True))   # the Page's ads in the Ad Library (one extra page)
 ADS = bool(_CFG.get("ads", True))
+# 1,188 of 1,188 store checks said "no active ads" (Lidl, Kaufland too): one page per store for nothing.
+# The brand's own Page is still checked; a store Page only when the run asks for it.
+ADS_LOCATIONS = bool(_CFG.get("ads_locations", False))
 POSTS = bool(_CFG.get("posts", True))                  # the Pages' posts (Phase 3) …
 POST_COMMENTS = bool(_CFG.get("post_comments", True))  # … and the comments under them (Phase 4)
 MAX_POSTS = int(_CFG.get("max_posts", 100000))         # 100000 = all
@@ -748,7 +751,7 @@ def fb_extract_reviews(url, max_reviews=None, name=None, location=None, save=Tru
     location is retried after a resume. Neither are `unknown` and `suspect` (the health check says the extractor
     misreads the page, see preflight.md): repair, then extract that location again."""
     res = _extract_reviews(url, max_reviews=max_reviews, name=name)
-    if res.get("status") in ("ok", "partial", "no_reviews", "reviews_disabled"):
+    if ADS_LOCATIONS and res.get("status") in ("ok", "partial", "no_reviews", "reviews_disabled"):
         diag = res.setdefault("diagnostics", {})
         det = _page_details(url, diag.get("page_id"))
         if det:
@@ -771,38 +774,47 @@ def _extract_reviews(url, max_reviews=None, name=None):
     pos = next((i for i, l in enumerate(locs, 1) if fb_page_url(l.get("url", "")) == fb_page_url(url)), None)
     where = f"Локация {pos}/{len(locs)}" if pos else "Страница"
     _say(f"{where}: {name or _short(url)} — отварям ревютата")
-    r = fb_open(rurl)
-    if r.get("state") == "not_found" and rurl != (fb_page_url(url) or url):
-        # Vapiano Deutschland: the store Pages exist but have no reviews tab (/reviews is "not available") — the
-        # Page itself decides: there = reviews switched off (its posts are still collected), gone = not_found
-        p = fb_open(fb_page_url(url) or url)
-        if p.get("ok"):
-            diag = {"tab_state": "reviews_disabled"}
-            try:
-                diag["page_id"] = _run("__fbx.pageId()")
-                head = _run("__fbx.pageSummary()") or {}
-                diag["page"] = {k: head.get(k) for k in ("name",) + PAGE_KEYS if head.get(k)}
-            except Exception:
-                pass
-            _say("  → страницата съществува, но няма раздел с ревюта")
-            return {"status": "reviews_disabled", "reviews_url": rurl, "reviews": [], "diagnostics": diag,
-                    "notes": "the Page has no reviews tab (reviews switched off)"}
-        r = p if p.get("state") != "not_found" else r
-    if not r.get("ok"):
-        return {"status": r.get("state", "unknown"), "reviews_url": rurl, "reviews": [], "notes": r.get("reason", "")}
-    opts = {"pageName": name or "", "maxReviews": max_reviews, "steps": 4, "delayMs": 900}
-    reviews, diag = _collect(opts)
-    try:
-        diag["page_id"] = _run("__fbx.pageId()")
-    except Exception:
-        pass
-    try:  # the Page header on the same tab (no extra page load): category, followers, price, % recommend
-        head = _run("__fbx.pageSummary()") or {}
-        diag["page"] = {k: head.get(k) for k in ("name",) + PAGE_KEYS if head.get(k)}
-        if diag.get("recommend_pct") is None and head.get("recommend_pct") is not None:
-            diag["recommend_pct"] = head["recommend_pct"]
-    except Exception:
-        pass
+    # 282 reloads: a page whose reviews were read minutes ago (preflight, an interrupted round) was opened again
+    hit = _cached_reviews(fb_page_url(url) or url, max_reviews)
+    if hit:
+        reviews, diag = hit
+    else:
+        r = fb_open(rurl)
+        if r.get("state") == "not_found" and rurl != (fb_page_url(url) or url):
+            # Vapiano Deutschland: the store Pages exist but have no reviews tab (/reviews is "not available") — the
+            # Page itself decides: there = reviews switched off (its posts are still collected), gone = not_found
+            p = fb_open(fb_page_url(url) or url)
+            if p.get("ok"):
+                diag = {"tab_state": "reviews_disabled"}
+                try:
+                    diag["page_id"] = _run("__fbx.pageId()")
+                    head = _run("__fbx.pageSummary()") or {}
+                    diag["page"] = {k: head.get(k) for k in ("name",) + PAGE_KEYS if head.get(k)}
+                except Exception:
+                    pass
+                _say("  → страницата съществува, но няма раздел с ревюта")
+                return {"status": "reviews_disabled", "reviews_url": rurl, "reviews": [], "diagnostics": diag,
+                        "notes": "the Page has no reviews tab (reviews switched off)"}
+            r = p if p.get("state") != "not_found" else r
+        if not r.get("ok"):
+            return {"status": r.get("state", "unknown"), "reviews_url": rurl, "reviews": [], "notes": r.get("reason", "")}
+        opts = {"pageName": name or "", "maxReviews": max_reviews, "steps": 4, "delayMs": 900}
+        reviews, diag = _collect(opts)
+        try:
+            diag["page_id"] = _run("__fbx.pageId()")
+        except Exception:
+            pass
+        try:  # the Page header on the same tab (no extra page load): category, followers, price, % recommend
+            head = _run("__fbx.pageSummary()") or {}
+            diag["page"] = {k: head.get(k) for k in ("name",) + PAGE_KEYS if head.get(k)}
+            if diag.get("recommend_pct") is None and head.get("recommend_pct") is not None:
+                diag["recommend_pct"] = head["recommend_pct"]
+        except Exception:
+            pass
+        ck = f"cache/{fb_slug(fb_page_url(url) or url)}.json"
+        cache = _read(ck, {})
+        if cache.get("reviews"):  # the cached pass keeps the Page's id and header too (a cache hit opens nothing)
+            _write(ck, {**cache, "diag": diag})
     page_replies = sum(1 for rv in reviews for c in (rv.get("replies") or []) if not c.get("truncated"))
     _say(f"  → {len(reviews)} ревюта (във Facebook: {diag.get('review_total') or '?'}), "
          f"{page_replies} отговора/коментара с текст")
@@ -871,6 +883,19 @@ def _extract_reviews(url, max_reviews=None, name=None):
 COLLECT_CACHE_S = 3 * 3600  # a page's reviews collected in the last 3 h are reused (preflight + extract = one pass)
 
 
+def _cached_reviews(page, max_reviews=None):
+    """(reviews, diag) collected from this Page in the last 3 h when they cover the request, else None."""
+    cache = _read(f"cache/{fb_slug(page)}.json", {}) if page else {}
+    want = int(max_reviews or 100000)
+    cached = cache.get("reviews") or []
+    complete = (cache.get("diag") or {}).get("scroll_reason") in ("reached_total", "no_more")
+    # reuse only what covers this request: the preflight's 60 do not stand in for "all", and never return more than asked
+    if cached and time.time() - cache.get("at", 0) < COLLECT_CACHE_S and (len(cached) >= want or complete):
+        _say(f"  използвам току-що извлечените ревюта: {min(len(cached), want)} (без ново скролване)")
+        return cached[:want], dict(cache.get("diag") or {})
+    return None
+
+
 def _collect(opts, reset=False):
     """Scroll the open reviews tab until everything is loaded, then extract → (reviews, diagnostics).
     The result is cached per page for 3 h: the preflight's sample page is not scrolled again in Phase 2."""
@@ -878,14 +903,9 @@ def _collect(opts, reset=False):
         here = fb_page_url(_h().js("location.href") or "") or ""
     except Exception:
         here = ""
-    cache = _read(f"cache/{fb_slug(here)}.json", {}) if here else {}
-    want = int(opts.get("maxReviews") or 100000)
-    cached = cache.get("reviews") or []
-    complete = (cache.get("diag") or {}).get("scroll_reason") in ("reached_total", "no_more")
-    # reuse only what covers this request: the preflight's 60 do not stand in for "all", and never return more than asked
-    if cached and time.time() - cache.get("at", 0) < COLLECT_CACHE_S and not reset and (len(cached) >= want or complete):
-        _say(f"  използвам току-що извлечените ревюта: {min(len(cached), want)} (без ново скролване)")
-        return cached[:want], cache.get("diag", {})
+    hit = None if reset else _cached_reviews(here, opts.get("maxReviews"))
+    if hit:
+        return hit
     reviews, diag = _collect_live(opts, reset)
     if here and reviews:
         _write(f"cache/{fb_slug(here)}.json", {"at": time.time(), "reviews": reviews, "diag": diag})
@@ -1285,6 +1305,9 @@ def _trim(rv):
         {"replies": len(rv.get("replies") or [])}
 
 
+PREFLIGHT_NONE_LIMIT = 3  # health checks in a row that found no review on any sample page
+
+
 def fb_preflight(sample_url=None, search_query=None, reload=True, max_reviews=60):
     """Is the extractor still reading Facebook correctly? Runs it on one known reviews page and checks the result
     against the output contract (see preflight.md).
@@ -1308,6 +1331,11 @@ def fb_preflight(sample_url=None, search_query=None, reload=True, max_reviews=60
         rev = {"url": diag.get("url"), **fb_check_reviews(reviews, diag, max_reviews, "preflight"),
                "sample": [_trim(r) for r in reviews[:3] if isinstance(r, dict)], "diagnostics": diag}
     else:
+        last = _read(PREFLIGHT_FILE, {})
+        if not sample_url and last.get("none_streak", 0) >= PREFLIGHT_NONE_LIMIT:
+            # Lidl BG: 33 preflights, every one "0 of 60" (the stores show no reviews) — nothing more to learn
+            return {**last, "skipped": True, "next": "the first locations show no reviews in several checks: go on "
+                    "with the run, do not call fb_preflight() again (fb_extract_reviews checks each page itself)"}
         cands = [sample_url] if sample_url else [l["url"] for l in fb_locations()[:3]]
         short = None   # a page that only shows part of its reviews (Facebook does that) is not proof of a broken
         for u in cands:  # extractor: try the next sample page before calling the run unhealthy (Domino's, Fornetti)
@@ -1353,6 +1381,8 @@ def fb_preflight(sample_url=None, search_query=None, reload=True, max_reviews=60
     rep.update(healthy=healthy, failed=failed, reviews_checked=bool(rev and rev.get("healthy") is not None),
                warnings=[w for x in parts for w in x.get("warnings", [])], override_sig=_override_sig(),
                unhealthy_streak=(old.get("unhealthy_streak", 0) + 1) if healthy is False else 0,
+               none_streak=(old.get("none_streak", 0) + 1) if healthy is None and reload and not sample_url
+               and rev is not None else 0,
                run_alerts=[] if healthy else old.get("run_alerts", []))
     if healthy is True:
         rep["next"] = "healthy: continue with the run"
@@ -1531,7 +1561,7 @@ def _page_details(url, page_id=None):
     return {"page_id": pid, "ads_running": bool(total), "ads_active": total, "ads": (res.get("ads") or [])[:200]}
 
 
-def fb_page_summary(url):
+def fb_page_summary(url, ads=None):
     """Public data of a Facebook Page WITHOUT login: {name, category, address, phone, website, hours, followers,
     recommend_pct, review_total, first_review, state}. state 'ok' = read; 'not_found' / 'blocked' / 'stopped' as
     fb_open says (a redirect to the login page counts as 'login_required' and stops the run)."""
@@ -1551,7 +1581,7 @@ def fb_page_summary(url):
         s["page_id"] = _js("__fbx.pageId()")
     except Exception:
         pass
-    det = _page_details(page, s.get("page_id"))
+    det = _page_details(page, s.get("page_id")) if (ADS_LOCATIONS if ads is None else ads) else {}
     s["ads"] = det.pop("ads", None)
     s.update(det)
     rec = (f"{s['recommend_pct']}% препоръка, {s.get('review_total')} ревюта" if s.get("recommend_pct") is not None
@@ -1667,7 +1697,7 @@ def fb_extract_brand(url, name=None, max_reviews=None):
         return {"status": "other_country", "url": page,
                 "note": "this Page was left out as another country's (or the global) Page; do not extract it"}
     _say(f"Бранд: извличам „{name or _short(page)}“ (отделен раздел)")
-    summary = fb_page_summary(page)
+    summary = fb_page_summary(page, ads=True)
     if summary.get("state") in ("login_required", "blocked", "stopped", "cap_reached"):
         return {"status": summary["state"], "url": page, "reason": summary.get("reason")}
     fol = _count(summary.get("followers"))
@@ -2058,8 +2088,19 @@ def _stamp_posts(limit=12, kind="post"):
     return n
 
 
+def _comment_value(entries, files):
+    """Sort key: the posts that bring the most comments are opened first; a post with 1–2 comments and under 100
+    reactions (34% of the opened posts, 4% of the comments) waits at the end, still read, never dropped."""
+    fname, i = entries[0][0], entries[0][1]
+    if fname not in files:
+        files[fname] = (_read(f"posts/{fname}", {}) or {}).get("posts") or []
+    p = files[fname][i] if i < len(files[fname]) else {}
+    c, r = _count(p.get("comments")) or 0, _count(p.get("reactions")) or 0
+    return (c <= 2 and r < 100, -c, -r)
+
+
 def fb_extract_comments(budget_s=None):
-    """Phase 4. Opens every saved post that has comments (newest first, across all Pages) and reads its comments
+    """Phase 4. Opens every saved post that has comments (most comments first, across all Pages) and reads its comments
     (author, text, date, reply level, the Page's own replies). Saves after every post, so it continues where it
     stopped. Works for `budget_s` seconds, then returns {done: False, left}: call it again until done is True."""
     t0, opened = time.time(), 0
@@ -2067,7 +2108,8 @@ def fb_extract_comments(budget_s=None):
     todo, read = _comment_groups()
     for k in [k for k in todo if k in read]:  # the same post was already read under another Page
         _set_comments(todo.pop(k), read[k])
-    queue = list(todo.items())
+    files = {}
+    queue = sorted(todo.items(), key=lambda kv: _comment_value(kv[1], files))
     total = len(queue)
     for n, (k, entries) in enumerate(queue, 1):
         if time.time() - t0 > budget:

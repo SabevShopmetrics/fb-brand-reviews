@@ -831,7 +831,7 @@ def test_brand_pages_of_another_country_are_refused(tmp_path):
                                 "scope": "Bulgaria"}])
     assert [b["url"].rsplit("/", 1)[-1] for b in m2.fb_brand_pages()] == ["KFC.Bulgaria"] and r["refused"]
     # Kaufland Polska: the agent extracted the refused global (German) Page anyway; now it is not even opened
-    m2.fb_page_summary = lambda page: (_ for _ in ()).throw(AssertionError("a refused Page was opened"))
+    m2.fb_page_summary = lambda page, **k: (_ for _ in ()).throw(AssertionError("a refused Page was opened"))
     for refused_page in ("https://www.facebook.com/KFC", "https://www.facebook.com/dmRomania"):
         mm = m2 if "KFC" in refused_page else m
         mm.fb_page_summary = m2.fb_page_summary
@@ -995,7 +995,7 @@ def test_store_pages_showing_another_pages_posts_lead_to_the_brands_own_page(tmp
     assert "fb_extract_brand" in m._next_step_now()
 
     # the agent opens it: the real name replaces the handle
-    m.fb_page_summary = lambda url: {"state": "ok", "name": "BILLA Bulgaria", "followers": 664000}
+    m.fb_page_summary = lambda url, **k: {"state": "ok", "name": "BILLA Bulgaria", "followers": 664000}
     m._run = lambda expr: "555" if "pageId" in expr else {}
     m.LITE = True
     m.fb_extract_brand("https://www.facebook.com/billabulgaria")
@@ -1019,7 +1019,7 @@ def test_a_store_feed_page_that_is_the_saved_brand_page_is_not_added_twice(tmp_p
     ws = m._WS
     m._write("brand_pages.json", [{"name": "Аладин", "url": "https://www.facebook.com/profile.php?id=100064013650263"},
                                   {"name": "aladinfoods", "url": "https://www.facebook.com/aladinfoods", "found_by": "store_pages"}])
-    m.fb_page_summary = lambda url: {"state": "ok", "name": "Аладин Фуудс"}
+    m.fb_page_summary = lambda url, **k: {"state": "ok", "name": "Аладин Фуудс"}
     m._run = lambda expr: "100064013650263" if "pageId" in expr else {}
     r = m.fb_extract_brand("https://www.facebook.com/aladinfoods")
     assert r["status"] == "duplicate" and len(m.fb_brand_pages()) == 1
@@ -1735,7 +1735,7 @@ def test_a_brand_page_with_a_handful_of_followers_is_not_the_chains_page(tmp_pat
     # the agent's side: such a Page is not extracted at all (no review scroll, no posts)
     m, _ = load_helpers(tmp_path)
     m._write("brand_pages.json", [{"name": "Leon UK", "url": "https://www.facebook.com/profile.php?id=615"}])
-    m.fb_page_summary = lambda page: {"state": "ok", "name": "Leon UK", "followers": "1"}
+    m.fb_page_summary = lambda page, **k: {"state": "ok", "name": "Leon UK", "followers": "1"}
     m._extract_reviews = lambda *a, **k: (_ for _ in ()).throw(AssertionError("reviews of a tiny Page were read"))
     r = m.fb_extract_brand("https://www.facebook.com/profile.php?id=615")
     assert r["status"] == "not_brand" and m.fb_brand_pages() == []
@@ -1764,3 +1764,64 @@ def test_a_location_saved_without_a_name_is_not_dropped_from_the_report(tmp_path
     out = m.fb_save_result({"url": url, "name": None}, {"status": "no_reviews", "reviews": []})
     saved = m._read(out["saved"], {})["location"]
     assert saved["name"] == "Kaufland Kamienna Góra" and saved["address"] == listed["address"]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
+def test_an_english_no_reviews_page_is_no_reviews_and_an_unread_ad_library_is_unknown(tmp_path):
+    """Dishoom / Kaufland Polska: "No reviews · Be the first to leave one." was 'unknown', not saved, opened again and
+    again. And an Ad Library page the parser cannot read is not "0 active ads" (1,188 of 1,188 checks said 0)."""
+    m, _ = load_helpers(tmp_path)
+    stub = """
+var el = {innerText: '', textContent: '', getAttribute: function () { return null; }};
+global.window = global; global.innerHeight = 800; global.scrollBy = function () {}; global.scrollTo = function () {};
+global.location = {href: 'https://www.facebook.com/x/reviews', pathname: '/x/reviews', search: ''};
+global.document = {title: 't', visibilityState: 'visible', body: el,
+  querySelectorAll: function () { return []; }, querySelector: function () { return null; }};
+function page(t) { el.innerText = t; el.textContent = t; }
+var out = {};
+page('Dishoom Oxford\\nReviews\\nNo reviews\\nBe the first to leave one.'); out.empty = __fbx.tabState(0);
+page('Kaufland\\n86% recommend (15 Reviews)\\nBe the first to leave one.'); out.with_pct = __fbx.tabState(0);
+page('Ad Library\\nLoading'); out.ads = __fbx.adsLibrary().total;
+page('No ads match your search'); out.no_ads = __fbx.adsLibrary().total;
+console.log(JSON.stringify(out));
+"""
+    f = tmp_path / "run.js"
+    f.write_text(stub.split("var out")[0] + m._bundle("") + "var out" + stub.split("var out")[1])
+    res = subprocess.run(["node", str(f)], capture_output=True, text=True, timeout=30)
+    assert res.returncode == 0, res.stderr
+    out = json.loads(res.stdout.strip().splitlines()[-1])
+    assert out == {"empty": "no_reviews", "with_pct": "unknown", "ads": None, "no_ads": 0}
+
+
+def test_fewer_wasted_pages_ads_cache_preflight_and_comment_order(tmp_path, monkeypatch):
+    """Store Pages get no Ad Library check; a Page read minutes ago is not opened again; preflight stops after three
+    empty checks; the comments of the busiest posts are read first, 1–2-comment posts last."""
+    m, _ = load_helpers(tmp_path)
+    opened = []
+    m.fb_open = lambda url, **k: opened.append(url) or {"ok": True, "state": "ok"}
+    m._page_details = lambda *a, **k: (_ for _ in ()).throw(AssertionError("Ad Library opened for a store"))
+    page = "https://www.facebook.com/kauflandkamienna"
+    rv = [{"reviewer": "Ania", "recommends": True, "text": "Super", "date_full": "Monday, December 7, 2026"}]
+    m._write(f"cache/{m.fb_slug(page)}.json", {"at": m.time.time(), "reviews": rv,
+                                               "diag": {"scroll_reason": "no_more", "page_id": "42", "review_total": 1}})
+    r = m.fb_extract_reviews(page, name="Kaufland Kamienna Góra")
+    assert len(r["reviews"]) == 1 and opened == []   # read from the 3-hour cache, the Page is not loaded
+    # preflight: three checks with no review on any sample page, then no more page loads
+    m._write("locations.json", [{"name": "A", "url": "https://www.facebook.com/a"}])
+    m._collect = lambda opts, reset=False: ([], {"tab_state": "no_reviews"})
+    for _ in range(3):
+        assert m.fb_preflight()["healthy"] is None
+    n = len(opened)
+    rep = m.fb_preflight()
+    assert rep["skipped"] and len(opened) == n
+    # comments: most comments first; a 1-comment post with few reactions waits at the end
+    m._write("posts/p.json", {"url": page, "name": "Kaufland", "posts": [
+        {"permalink": page + "/posts/pfbidWeak", "comments": 1, "reactions": 5},
+        {"permalink": page + "/posts/pfbidBig", "comments": 292, "reactions": 40},
+        {"permalink": page + "/posts/pfbidLiked", "comments": 1, "reactions": 900},
+        {"permalink": page + "/posts/pfbidMid", "comments": 31, "reactions": 3}]})
+    m._run = lambda expr: {"comments": []} if "postComments" in expr else {}
+    monkeypatch.setattr(m.time, "sleep", lambda s: None)
+    del opened[:]
+    assert m.fb_extract_comments()["done"]
+    assert [u.rsplit("/", 1)[-1] for u in opened] == ["pfbidBig", "pfbidMid", "pfbidLiked", "pfbidWeak"]

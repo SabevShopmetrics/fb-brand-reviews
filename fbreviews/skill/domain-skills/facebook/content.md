@@ -9,7 +9,7 @@ check (`login_required` / `blocked`), stop; never get around it.
 |---|---|
 | `fb_progress()` | `posts_todo` (a list: Pages without posts yet), `comments_todo` (a NUMBER: posts whose comments are not read yet), `stopped` |
 | `fb_extract_posts(url, name=...)` | scrolls the Page timeline: every post with date, text, type (photo / album / video / reel / link / text), photos, reactions, comments, shares, views, link → `posts/<slug>.json` |
-| `fb_extract_comments()` | opens every post that has comments (newest first), reads author, text, date, reply level and the Page's own replies; works ~40 min per call and saves after every post → call again until `done` |
+| `fb_extract_comments()` | opens every post that has comments (most comments first; 1–2-comment posts last), reads author, text, date, reply level and the Page's own replies; works ~40 min per call and saves after every post → call again until `done` |
 
 ## Phase 3 — posts (one cell)
 ```python

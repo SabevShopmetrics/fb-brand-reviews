@@ -1739,3 +1739,28 @@ def test_a_brand_page_with_a_handful_of_followers_is_not_the_chains_page(tmp_pat
     m._extract_reviews = lambda *a, **k: (_ for _ in ()).throw(AssertionError("reviews of a tiny Page were read"))
     r = m.fb_extract_brand("https://www.facebook.com/profile.php?id=615")
     assert r["status"] == "not_brand" and m.fb_brand_pages() == []
+
+
+def test_a_location_saved_without_a_name_is_not_dropped_from_the_report(tmp_path):
+    """Kaufland Polska: after a context compaction the agent called fb_extract_reviews(url) with no name; 38 store
+    results with real reviews were saved with name None and the report skipped every one of them."""
+    url = "https://www.facebook.com/profile.php?id=100089365435520"
+    listed = {"name": "Kaufland Kamienna Góra", "address": "Papieża Jana Pawła II 10B, Kamienna Góra, Poland",
+              "url": url}
+    # the report side: files already saved that way are read with the name from locations.json
+    run_dir = tmp_path / "kaufland-polska_20261214-020544"
+    ws = run_dir / "workspace"
+    (ws / "results").mkdir(parents=True)
+    (ws / "locations.json").write_text(json.dumps([listed]))
+    (ws / "results" / "100089365435520.json").write_text(json.dumps(
+        {"location": {"url": url, "name": None, "followers": "61"}, "status": "ok",
+         "reviews": [{"reviewer": "Ania", "recommends": True, "text": "Super", "date_full": "Monday, December 7, 2026"}]}))
+    r = load_results(run_dir)
+    assert [(x.location.name, x.location.address, x.location.followers, len(x.reviews)) for x in r] == [
+        ("Kaufland Kamienna Góra", listed["address"], "61", 1)]
+    # the agent side: such a result is saved with the listed name in the first place
+    m, _ = load_helpers(tmp_path / "agent")
+    m._write("locations.json", [listed])
+    out = m.fb_save_result({"url": url, "name": None}, {"status": "no_reviews", "reviews": []})
+    saved = m._read(out["saved"], {})["location"]
+    assert saved["name"] == "Kaufland Kamienna Góra" and saved["address"] == listed["address"]

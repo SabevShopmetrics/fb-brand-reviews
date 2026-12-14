@@ -104,10 +104,11 @@ def promote_partials(ws: Path) -> None:
 def load_results(run_dir: Path, folder: str = "results") -> list[LocationResult]:
     """Agent result files → LocationResult, in the order of locations.json (folder "brand": the brand's own Pages)."""
     ws = run_dir / "workspace"
-    order = {}
+    order, listed = {}, {}
     try:
         for i, l in enumerate(json.loads((ws / "locations.json").read_text())):
             order[normalize_page_url(l.get("url", "")) or l.get("url")] = i
+            listed[normalize_page_url(l.get("url", "")) or l.get("url")] = l
     except (OSError, ValueError):
         pass
     if folder == "results":
@@ -126,8 +127,11 @@ def load_results(run_dir: Path, folder: str = "results") -> list[LocationResult]
         try:
             d = json.loads(f.read_text())
             loc = d.get("location") or {}
-            loc = {k: v for k, v in loc.items() if k in LocationPage.model_fields}
-            loc.setdefault("name", loc.get("url", f.stem))
+            # Kaufland Polska: 38 results saved with name None (fb_extract_reviews(url) with no name) were dropped
+            known = listed.get(normalize_page_url(loc.get("url", "")) or loc.get("url")) or {}
+            loc = {k: v for k, v in {**known, **{k: v for k, v in loc.items() if v not in (None, "")}}.items()
+                   if k in LocationPage.model_fields and v not in (None, "")}
+            loc.setdefault("name", loc.get("url") or f.stem)
             status = d.get("status") if d.get("status") in STATUSES else "error"
             if d.get("status") == "suspect":  # a brand Page whose reviews looked misread: what was read is partial
                 fb = d.get("fallback_status")

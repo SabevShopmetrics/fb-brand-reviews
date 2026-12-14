@@ -992,6 +992,9 @@ def fb_save_result(location, result, notes="", folder="results"):
     """Save one finished location (call it for EVERY location, also for no_reviews / errors)."""
     loc = dict(location if isinstance(location, dict) else {"url": str(location)})
     url = fb_page_url(loc.get("url", "")) or loc.get("url")
+    if not loc.get("name"):  # fb_extract_reviews(url) with no name: the name (and address) from the location list
+        known = next((l for l in _read("locations.json", []) if fb_page_url(l.get("url", "")) == url), {})
+        loc = {**known, **{k: v for k, v in loc.items() if v not in (None, "")}}
     if folder == "results":  # one Page = one set of reviews: a store with the brand's / another store's Page has none
         owner = next((b for b in fb_brand_pages() if fb_page_url(b.get("url", "")) == url), None)
         if owner and (loc.get("name") or "").strip().lower() == (owner.get("name") or "").strip().lower():

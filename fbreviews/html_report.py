@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 import re
 from pathlib import Path
 
+from .fburl import brand_family
 from .layout import find_runs
 
 TEMPLATE = (Path(__file__).with_name("report_template.html")).read_text(encoding="utf-8")
@@ -77,7 +78,10 @@ def collect_runs(out_dir: Path) -> list[dict]:
         pick = next((r for r in runs if r[3]), None) or next((r for r in runs if r[4]), None)
         if not pick:
             continue
+        fam = brand_family(pick[2].get("brand", ""))
         sets.append({
+            # "Kaufland Polska" -> family "Kaufland": the page shows a brand's countries as one brand (see FAMILIES)
+            "family": fam[0] if fam else None, "country": fam[1] if fam else None,
             "key": key, "run": pick[1].name, "path": pick[1].relative_to(out).as_posix(), "data": pick[2],
             "collected_at": collected_at(pick[1]) or pick[2].get("generated_at"),
             "runs": [{"run": r[1].name, "reviews": r[3],

@@ -243,7 +243,40 @@ button.b{background:var(--ink);color:var(--page);border:0;border-radius:8px;padd
 </main>
 <script id="data" type="application/json">__DATA__</script>
 <script>
-const BOOT = JSON.parse(document.getElementById('data').textContent), SETS = BOOT.datasets || [], INDEX = BOOT.mode === 'index';
+const BOOT = JSON.parse(document.getElementById('data').textContent), INDEX = BOOT.mode === 'index';
+/* a brand collected country by country ("Kaufland Polska", "Kaufland Česko"…: dataset.family = "Kaufland") is ONE brand
+   here, built in the page from its countries' latest runs: one card, its countries in the country menu. A country run
+   added later joins by itself; the old links (#kaufland-polska) open the brand with that country chosen. */
+const FAMILY_OF = {};
+function mergeFamily(g) {
+  const fam = g[0].family, members = [...g].sort((a, b) => a.data.brand.localeCompare(b.data.brand, 'bg')), seen = new Set();
+  const newest = g.reduce((a, s) => (s.collected_at || '') > (a.collected_at || '') ? s : a);
+  // a saved photo is "media/x.jpg" in its run's folder: the merged brand has no folder of its own, so each run's path goes in front
+  const pre = (o, b) => { if (!o || typeof o !== 'object') return; if (Array.isArray(o)) { o.forEach(x => pre(x, b)); return; }
+    for (const k in o) { const v = o[k]; if (k === 'file' && typeof v === 'string' && v && !/^(https?:|data:|\/)/.test(v)) o[k] = b + v; else if (v && typeof v === 'object') pre(v, b); } };
+  const take = (s, list, brand) => (list || []).filter(p => { const u = p.location && p.location.url; if (u && seen.has(u)) return false; if (u) seen.add(u); return true; })
+    .map(p => { if (s.path) pre(p, s.path.replace(/\/?$/, '/'));   // a brand Page with no country is its run's (the German run's "Kaufland")
+      return brand && !(p.location || {}).country && s.country ? {...p, location: {...p.location, country: s.country}} : p; });
+  const ins = members.map(s => s.data.insights || {}), I = {...(ins.find(i => Object.keys(i).length) || {})};
+  ['pages', 'content', 'signals'].forEach(k => { I[k] = ins.flatMap(i => i[k] || []); });
+  delete I.business;   // written by the model for one country: not the whole brand's
+  let key = fam.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9а-я]+/g, '-').replace(/^-|-$/g, '') || 'brand';
+  if (BOOT.datasets.some(s => s.key === key)) key = 'all-' + key;
+  const set = {key, family: fam, members, path: '', run: members.map(s => s.run).join(', '), collected_at: newest.collected_at,
+    data: {...newest.data, brand: fam, insights: I, brand_pages: [...new Set(members.flatMap(s => s.data.brand_pages || []))],
+      brand_sections: members.flatMap(s => take(s, s.data.brand_sections, true)), locations: members.flatMap(s => take(s, s.data.locations, false))}};
+  members.forEach(s => { FAMILY_OF[s.key] = {set, country: s.country}; });
+  return set;
+}
+function families(sets) {
+  if (!INDEX) return sets;
+  const by = {}, out = [], done = new Set();
+  sets.forEach(s => { if (s.family) (by[s.family.toLowerCase()] = by[s.family.toLowerCase()] || []).push(s); });
+  sets.forEach(s => { const g = s.family && by[s.family.toLowerCase()];
+    if (!g || g.length < 2) out.push(s); else if (!done.has(g)) { done.add(g); out.push(mergeFamily(g)); } });
+  return out;
+}
+const SETS = families(BOOT.datasets || []);
 const $ = id => document.getElementById(id);
 const STATUS = {ok:'готово',partial:'частично',summary_only:'публични данни',no_own_page:'без своя страница',no_reviews:'няма ревюта',reviews_disabled:'изключени',not_found:'не е намерена',error:'грешка',login_required:'иска вход',blocked:'блокирано'};
 const TOPIC = {food:'храна',service:'обслужване',wait:'чакане',price:'цена',cleanliness:'чистота',staff:'персонал',atmosphere:'атмосфера',delivery:'доставка',availability:'наличност',other:'друго'};
@@ -479,7 +512,7 @@ function statsOf(D) {
 // up, so there they need the run's path in front (else every saved photo 404s and the gallery looks empty)
 let FILEBASE = '';
 const fileUrl = f => f && !/^(https?:|data:|\/)/.test(f) ? FILEBASE + f : f;
-function mount(set) {
+function mount(set, country0 = '') {
   FILEBASE = set.path ? set.path.replace(/\/?$/, '/') : '';
 const D = set.data, y0 = new Date(D.generated_at || Date.now()).getFullYear(), I = D.insights || {}, refDate = new Date(D.generated_at || Date.now());
 const PAGES = [...(D.brand_sections || []).map(p => ({...p, _brand: true})), ...(D.locations || [])].map((p, i) => ({...p, _i: i}));
@@ -491,7 +524,7 @@ PAGES.forEach(p => {
   p._ads = (p.ads || []).map(a => ({...a, _page: p, _date: parseDate(a.started, y0)}));
 });
 const COUNTRIES = [...new Set(PAGES.map(countryOf))].sort((a, b) => a.localeCompare(b, 'bg'));
-const S = {scope: 'all', country: '', period: 0, sec: 'overview', topic: null};
+const S = {scope: 'all', country: COUNTRIES.includes(country0) ? country0 : '', period: 0, sec: 'overview', topic: null};
 let shown = 40;
 const scopeLabel = () => S.scope === 'all' ? 'Целият бранд' : S.scope === 'main' ? 'Главна страница' : PAGES[+S.scope].location.name;
 
@@ -539,13 +572,13 @@ function fillScope() {
 }
 selCountry.hidden = COUNTRIES.filter(c => c !== 'Глобална').length < 2;
 selCountry.innerHTML = '<option value="">Всички държави</option>' + COUNTRIES.map(c => `<option>${esc(c)}</option>`).join('');
-selCountry.value = ''; selPeriod.value = '0';
+selCountry.value = S.country; selPeriod.value = '0';
 selCountry.onchange = () => { S.country = selCountry.value; fillScope(); draw(); };
 selScope.onchange = () => { S.scope = selScope.value; draw(); };
 selPeriod.onchange = () => { S.period = +selPeriod.value; draw(); };
 ACT = (kind, val) => { if (kind === 'scope') { S.scope = val; fillScope(); } else if (kind === 'topic') { S.sec = 'complaints'; S.topic = val; } else if (kind === 'sec') S.sec = val;
   draw(); window.scrollTo({top: 0, behavior: 'smooth'}); };
-$('foot').textContent = `Данни: ${set.run || ''}/report.json · ${set.collected_at ? `данни от ${when(set.collected_at)} · ` : ''}отчет ${when(D.generated_at)} · модел ${D.model || '—'}`;
+$('foot').textContent = `Данни: ${set.members ? `${set.members.length} държави (${set.members.map(m => `${m.data.brand}: ${m.run}`).join(', ')})` : `${set.run || ''}/report.json`} · ${set.collected_at ? `данни от ${when(set.collected_at)} · ` : ''}отчет ${when(D.generated_at)} · модел ${D.model || '—'}`;
 document.title = `${D.brand} — Facebook`;
 fillScope();
 
@@ -818,7 +851,7 @@ function overviewAll() {
     locs: (a, b) => b.st.locs - a.st.locs, low: (a, b) => (a.st.share ?? 101) - (b.st.share ?? 101)}[by];
   if (cmpBy) rows.sort(cmpBy);
   $('ovMeta').textContent = `${SETS.length} бранда · ${fmt(rows.reduce((a, r) => a + r.st.locs, 0))} локации · ${fmt(rows.reduce((a, r) => a + r.st.got, 0))} ревюта`;
-  $('ovCards').innerHTML = rows.map(({s, st}) => `<div class="card loc" style="cursor:pointer" data-k="${esc(s.key)}"><div style="display:flex;gap:10px;align-items:center;justify-content:space-between"><div><div class="nm" style="font-size:15px">${esc(s.data.brand)}</div><div class="sub">${when(s.collected_at || s.data.generated_at)}</div></div>
+  $('ovCards').innerHTML = rows.map(({s, st}) => `<div class="card loc" style="cursor:pointer" data-k="${esc(s.key)}"><div style="display:flex;gap:10px;align-items:center;justify-content:space-between"><div><div class="nm" style="font-size:15px">${esc(s.data.brand)}</div><div class="sub">${s.members ? `<span data-tip="${esc(s.members.map(m => m.data.brand).join(', '))}">${s.members.length} държави</span> · ` : ''}${when(s.collected_at || s.data.generated_at)}</div></div>
       <div class="ring" style="--p:${st.share ?? 0};--c:var(${pctColor(st.share)})" data-tip="${esc(HELP_OV.ring)}"><span>${st.share == null ? '—' : st.share + '%'}</span></div></div>
       <div class="row"><div data-tip="${esc(HELP_OV.locs)}"><b>${st.locs}</b><span>локации</span></div><div data-tip="${esc(HELP_OV.revs)}"><b>${cmp(st.got)}</b><span>ревюта</span></div><div data-tip="${esc(HELP_OV.fol)}"><b>${st.followers ? cmp(st.followers) : '—'}</b><span>последователи</span></div></div>
       <div style="margin-top:10px">${st.topNeg ? `<span class="tag neg" data-tip="${esc(HELP_OV.topNeg)}">▼ ${esc(TOPIC[st.topNeg] || st.topNeg)}</span>` : ''}${st.signals ? `<span class="tag" data-tip="${esc(HELP_OV.signals)}">${st.signals} сигнала</span>` : ''}${st.posts ? `<span class="tag" data-tip="${esc(HELP_OV.posts)}">${fmt(st.posts)} поста</span>` : ''}</div></div>`).join('') || (q ? '<div class="empty">Няма бранд с това име.</div>' : '<div class="empty">Още няма извлечени брандове.</div>');
@@ -830,14 +863,15 @@ function overviewAll() {
 }
 function go(key) { location.hash = key ? encodeURIComponent(key) : 'all'; }
 function show() {
-  const h = decodeURIComponent(location.hash.slice(1)), set = SETS.find(s => s.key === h) || (INDEX ? null : SETS[0]);
+  const h = decodeURIComponent(location.hash.slice(1)), fam = FAMILY_OF[h];   // #kaufland-polska: Kaufland, Poland chosen
+  const set = (fam && fam.set) || SETS.find(s => s.key === h) || (INDEX ? null : SETS[0]);
   const multi = INDEX || SETS.length > 1;
   $('allTab').hidden = !INDEX; $('allTab').className = 'tab' + (set ? '' : ' on'); $('allN').textContent = SETS.length;
   $('dd').hidden = !multi; CUR = set ? set.key : null;
   $('ddCur').textContent = set ? set.data.brand : 'Избери бранд';
   ddClose();
   $('overview').hidden = !!set; $('brandview').hidden = !set; $('bar').hidden = !set;
-  if (set) mount(set); else overviewAll();
+  if (set) mount(set, fam ? fam.country : ''); else overviewAll();
   window.scrollTo(0, 0);
 }
 // the brand menu: a button with the current brand, a panel with a search box and every brand A–Z

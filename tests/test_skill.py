@@ -1878,3 +1878,24 @@ def test_a_brand_collected_country_by_country_gets_one_combined_report(tmp_path)
     assert refresh_for(tmp_path, "Lidl България") == []
     assert refresh_for(tmp_path, "Kaufland Slovensko") == [d]
     assert len(_j.loads((d / "report.json").read_text())["summary"]["countries"]) == 3
+
+
+def test_the_dashboard_knows_which_country_runs_are_one_brand(tmp_path):
+    """The dashboard shows 'Kaufland Polska', 'Kaufland Česko'… as one brand 'Kaufland' (merged in the page): every
+    dataset carries its family and country; a name with no country word has none."""
+    import json as _j
+    from fbreviews.fburl import brand_family
+    from fbreviews.html_report import collect_runs, write_index
+
+    assert brand_family("Kaufland Polska") == ("Kaufland", "Poland")
+    assert brand_family("Domino's Pizza България") == ("Domino's Pizza", "Bulgaria")
+    assert brand_family("Costa Coffee") is None and brand_family("Polska") is None
+    for folder, name, brand in (("poland", "kaufland-polska", "Kaufland Polska"),
+                                ("international", "costa-coffee", "Costa Coffee")):
+        d = tmp_path / folder / f"{name}_20261214-000000"
+        d.mkdir(parents=True)
+        (d / "report.json").write_text(_j.dumps({"brand": brand, "locations": [
+            {"location": {"name": "x", "url": "https://www.facebook.com/x"}, "reviews": [{"text": "ok"}]}]}))
+    fam = {s["data"]["brand"]: (s["family"], s["country"]) for s in collect_runs(tmp_path)}
+    assert fam == {"Kaufland Polska": ("Kaufland", "Poland"), "Costa Coffee": (None, None)}
+    assert "function families(" in write_index(tmp_path).read_text()

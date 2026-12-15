@@ -266,7 +266,9 @@ cp .env.example .env
 `nohup zsh scripts/serve.sh >/dev/null 2>&1 &`.
 
 **Един бранд в няколко държави:** опашката събира всяка държава поотделно („Kaufland България“, „Kaufland Polska“…),
-а `.venv/bin/python -m fbreviews combine Kaufland` ги събира в общ отчет `output/combined/kaufland/report.html`
+а таблото ги показва като един бранд „Kaufland“ — една карта, държавите в менюто „Държава“ (сглобява се в
+страницата от последните пускания, нова държава влиза сама; старите линкове `#kaufland-polska` отварят Kaufland с
+избрана Полша). За файл `.venv/bin/python -m fbreviews combine Kaufland` ги събира в общ отчет `output/combined/kaufland/report.html`
 (+ `.xlsx` с лист „Държави“ и `.json`) — офлайн, без модел и без Facebook; филтърът по държава в отчета показва една
 или всички. Влизат само завършените държави; след всяко завършено пускане на държава общият отчет се обновява сам.
 

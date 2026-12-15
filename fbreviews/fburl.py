@@ -131,3 +131,12 @@ def country_from_brand(brand: str) -> str | None:
         if w in _BRAND_COUNTRY:
             return _BRAND_COUNTRY[w]
     return None
+
+
+def brand_family(brand: str) -> tuple[str, str] | None:
+    """'Kaufland Polska' -> ('Kaufland', 'Poland'): a brand collected for one country, named by the brand + the country
+    as its last word. None when the name ends in no country word ('Costa Coffee') or is only a country."""
+    m = re.match(r"^(?P<fam>.*\S)\s+(?P<c>[\wÀ-ÿА-яĀ-ž]+)\s*$", str(brand or "").strip())
+    if not m or m["c"].lower() not in _BRAND_COUNTRY:
+        return None
+    return m["fam"], _BRAND_COUNTRY[m["c"].lower()]

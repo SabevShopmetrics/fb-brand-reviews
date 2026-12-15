@@ -18,6 +18,10 @@ _POST_DATE = re.compile(
     r"|\d{4}\s*г\.\s*в\s*\d{1,2}:\d{2}"
     r"|\b\d{4}\s+at\s+\d{1,2}:\d{2}",
     re.I)
+_NOT_ADDRESS = re.compile(
+    r"[\d.,]+\s*(хил\.|млн\.|[KkMm])?\s*(followers?|последователи|likes?|харесвания)"
+    r"|follow|following|следване|message|messenger|съобщение|like|харесване|contact info|информация за контакт",
+    re.I)
 
 
 def now_iso() -> str:
@@ -56,7 +60,12 @@ class LocationPage(BaseModel):
     @field_validator("address")
     @classmethod
     def _not_a_post_date(cls, v: str | None) -> str | None:
-        return None if v and _POST_DATE.search(v) else v
+        if not v or _POST_DATE.search(v):
+            return None
+        # Facebook's buttons and counts are not an address ("9 followers\nFollow", "Messenger,": Kaufland Česko)
+        keep = [l for l in re.split(r"\s*\n\s*", v.strip())
+                if l and not _NOT_ADDRESS.fullmatch(l.strip(" ,·"))]
+        return "\n".join(keep).strip(" ,·") or None
 
 
 class DiscoveryReport(BaseModel):

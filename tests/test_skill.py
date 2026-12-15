@@ -1825,3 +1825,13 @@ def test_fewer_wasted_pages_ads_cache_preflight_and_comment_order(tmp_path, monk
     del opened[:]
     assert m.fb_extract_comments()["done"]
     assert [u.rsplit("/", 1)[-1] for u in opened] == ["pfbidBig", "pfbidMid", "pfbidLiked", "pfbidWeak"]
+
+
+def test_facebook_buttons_and_follower_counts_are_not_an_address():
+    """'Kaufland Česko': search snippets gave '9 followers\\nFollow' and the brand Page 'Messenger,' as the address."""
+    from fbreviews.models import LocationPage
+    addr = lambda a: LocationPage(name="x", url="https://www.facebook.com/x", address=a).address
+    assert addr("9 followers\nFollow") is None
+    assert addr("Messenger,") is None
+    assert addr("ul. Kwiatowa 3\n1.2K followers") == "ul. Kwiatowa 3"
+    assert addr("Hlavní 5, Praha") == "Hlavní 5, Praha"

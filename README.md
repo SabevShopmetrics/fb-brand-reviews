@@ -265,6 +265,11 @@ cp .env.example .env
 `scripts/serve.sh` тръгва заедно с опашката и се рестартира сам, ако спре; ръчно:
 `nohup zsh scripts/serve.sh >/dev/null 2>&1 &`.
 
+**Един бранд в няколко държави:** опашката събира всяка държава поотделно („Kaufland България“, „Kaufland Polska“…),
+а `.venv/bin/python -m fbreviews combine Kaufland` ги събира в общ отчет `output/combined/kaufland/report.html`
+(+ `.xlsx` с лист „Държави“ и `.json`) — офлайн, без модел и без Facebook; филтърът по държава в отчета показва една
+или всички. Влизат само завършените държави; след всяко завършено пускане на държава общият отчет се обновява сам.
+
 Статуси на локация: `ok`, `partial` (заредени са по-малко ревюта, отколкото показва страницата — бележката казва колко), `no_reviews`, `reviews_disabled`, `login_required`, `blocked`, `not_found`, `error`.
 При `login_required` / `blocked` изпълнението спира (за да не се рискува акаунтът) — оправете в OpenWork и `--resume`.
 

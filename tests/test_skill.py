@@ -1835,3 +1835,46 @@ def test_facebook_buttons_and_follower_counts_are_not_an_address():
     assert addr("Messenger,") is None
     assert addr("ul. Kwiatowa 3\n1.2K followers") == "ul. Kwiatowa 3"
     assert addr("Hlavní 5, Praha") == "Hlavní 5, Praha"
+
+
+def test_a_brand_collected_country_by_country_gets_one_combined_report(tmp_path):
+    """'Kaufland България', 'Kaufland Polska'… are one brand: output/combined/kaufland/ joins the finished countries,
+    leaves out a country still running and other brands, and its brand Page without a country takes its run's."""
+    import json as _j
+    from openpyxl import load_workbook
+    from fbreviews.combine import combine, member, refresh_for
+
+    def run(country_dir, name, brand, country, page, stores, final=True, page_country=None):
+        d = tmp_path / country_dir / f"{name}_20261214-000000"
+        d.mkdir(parents=True)
+        (d / "meta.json").write_text(_j.dumps({"brand": brand, "country": country, "final": final}))
+        loc = lambda n, c: {"location": {"name": n, "url": f"https://www.facebook.com/{n}", "country": c},
+                            "status": "ok", "reviews": [{"text": "ok", "author": "A", "recommends": True,
+                                                         "date": "2026-12-01"}]}
+        (d / "report.json").write_text(_j.dumps({
+            "brand": brand, "brand_pages": [f"https://www.facebook.com/{page}"],
+            "brand_sections": [loc(page, page_country)], "locations": [loc(s, country) for s in stores],
+            "summary": {"locations": len(stores), "reviews": len(stores)}, "insights": {"signals": [{"page": brand, "level": "high", "text": "x"}],
+                         "business": {"headline": brand}}}))
+
+    run("poland", "kaufland-polska", "Kaufland Polska", "Poland", "kaufland.polska", ["pl1", "pl2"])
+    run("germany", "kaufland-deutschland", "Kaufland Deutschland", "Germany", "kaufland", ["de1"])
+    run("slovakia", "kaufland-slovensko", "Kaufland Slovensko", "Slovakia", "kaufland.sk", ["sk1"], final=False)
+    run("bulgaria", "lidl-balgariya", "Lidl България", "Bulgaria", "lidl", ["bg1"])
+    assert member("Kaufland Polska", "Kaufland") and not member("Kaufland", "Kaufland") and \
+        not member("Kauflandia", "Kaufland")
+    d = combine(tmp_path, "Kaufland")
+    r = _j.loads((d / "report.json").read_text())
+    assert d == tmp_path / "combined" / "kaufland" and r["brand"] == "Kaufland"
+    assert sorted(l["location"]["name"] for l in r["locations"]) == ["de1", "pl1", "pl2"]
+    assert {b["location"]["name"]: b["location"]["country"] for b in r["brand_sections"]} == \
+        {"kaufland": "Germany", "kaufland.polska": "Poland"}
+    assert [c["brand"] for c in r["summary"]["countries"]] == ["Kaufland Deutschland", "Kaufland Polska"]
+    assert len(r["insights"]["signals"]) == 2 and "business" not in r["insights"] and (d / "report.html").exists()
+    assert load_workbook(d / "report.xlsx").sheetnames[0] == "Държави"
+    # Slovensko finishes: the combined report takes it in; a Lidl run touches nothing
+    m = tmp_path / "slovakia" / "kaufland-slovensko_20261214-000000" / "meta.json"
+    m.write_text(_j.dumps({"brand": "Kaufland Slovensko", "country": "Slovakia", "final": True}))
+    assert refresh_for(tmp_path, "Lidl България") == []
+    assert refresh_for(tmp_path, "Kaufland Slovensko") == [d]
+    assert len(_j.loads((d / "report.json").read_text())["summary"]["countries"]) == 3

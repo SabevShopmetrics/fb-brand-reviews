@@ -693,6 +693,13 @@ async def finalize(run_dir: Path, brand: str, s: Settings, use_llm: bool = True,
     except Exception as e:  # noqa: BLE001
         logger.warning("dashboard not rebuilt: %s", e)
     _mark_final(run_dir, not interim)
+    if not interim:
+        try:  # after the mark: "Kaufland Polska" finished, so the combined "Kaufland" report takes it in
+            from .combine import refresh_for
+
+            refresh_for(output_root(run_dir), brand)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("combined report not rebuilt: %s", e)
     return report
 
 

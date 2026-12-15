@@ -114,6 +114,10 @@ def main(argv: list[str] | None = None) -> int:
     db = sub.add_parser("dashboard", help="output/index.html — всички извлечени брандове с табове")
     db.add_argument("--out", type=Path, default=Path("output"))
 
+    cb = sub.add_parser("combine", help='един отчет за бранд, събиран по държави ("Kaufland" = Kaufland България, Polska…)')
+    cb.add_argument("name", help='общото име, напр. "Kaufland"')
+    cb.add_argument("--out", type=Path, default=Path("output"))
+
     pc = sub.add_parser("pace", help="темпото на акаунта: show | wait | release [--now] | hold <kind> | level <name>")
     pc.add_argument("action", nargs="?", default="show", choices=("show", "wait", "release", "hold", "auto", "level"))
     pc.add_argument("kind", nargs="?", default="restricted", help="за hold: restricted | login | checkpoint; за level: warmup1 | warmup2 | warmup3 | fast | max")
@@ -192,6 +196,18 @@ def main(argv: list[str] | None = None) -> int:
                          "posts": sum(len(p.get("posts") or []) for p in pages)})
         print(json.dumps(rows, ensure_ascii=False, indent=1) if rows else "NO_DATA")
         return 0 if rows else 3
+
+    if a.cmd == "combine":
+        from .combine import combine, country_runs
+
+        d = combine(a.out, a.name)
+        if not d:
+            print(f"Няма поне две завършени държави за „{a.name}“.", file=sys.stderr)
+            return 3
+        for r in country_runs(a.out, a.name):
+            print(f"  + {r['brand']}  ({r['run'].name})")
+        print(f"Общ отчет: {(d / 'report.html').resolve()}\nExcel: {(d / 'report.xlsx').resolve()}")
+        return 0
 
     if a.cmd == "dashboard":
         from .html_report import write_index

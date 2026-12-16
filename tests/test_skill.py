@@ -1899,3 +1899,16 @@ def test_the_dashboard_knows_which_country_runs_are_one_brand(tmp_path):
     fam = {s["data"]["brand"]: (s["family"], s["country"]) for s in collect_runs(tmp_path)}
     assert fam == {"Kaufland Polska": ("Kaufland", "Poland"), "Costa Coffee": (None, None)}
     assert "function families(" in write_index(tmp_path).read_text()
+
+
+def test_saving_a_page_again_from_its_own_file_keeps_the_facebook_total(tmp_path):
+    """Kaufland Slovensko: the agent re-saved all 56 results from the saved files (no 'diagnostics'); every Facebook
+    review total was lost (the report said 0 of Facebook's) and every note was written twice."""
+    m, _ = load_helpers(tmp_path)
+    loc = {"url": "https://www.facebook.com/profile.php?id=100089948257915", "name": "Kaufland Malacky"}
+    out = m.fb_save_result(loc, {"status": "partial", "reviews": [{"text": "ok"}], "notes": "only 12 of 15",
+                                 "diagnostics": {"review_total": 15, "recommend_pct": 40}})
+    saved = m._read(out["saved"], {})
+    m.fb_save_result(saved["location"], saved)   # the agent's re-save
+    again = m._read(out["saved"], {})
+    assert (again["review_total"], again["recommend_pct"], again["notes"]) == (15, 40, "only 12 of 15")

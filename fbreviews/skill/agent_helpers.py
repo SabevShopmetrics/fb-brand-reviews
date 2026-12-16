@@ -1042,16 +1042,29 @@ def fb_save_result(location, result, notes="", folder="results"):
         if v and not loc.get(k) and k != "name":
             loc[k] = v
     _fill_country(loc)
+    # The agent may save a Page again from the saved file itself (no "diagnostics"): Kaufland Slovensko re-saved all 56
+    # and lost every Facebook total. Keep what is known: diagnostics, else the result's own field, else the file's.
+    before = _read(f"{folder}/{fb_slug(url)}.json", {}) if url else {}
+    before = before if isinstance(before, dict) else {}
+    total = (result.get("diagnostics") or {}).get("review_total") or result.get("review_total") or before.get("review_total")
+    parts = []
+    for x in (result.get("notes", ""), notes):
+        for n in str(x or "").split("; "):
+            if n and n not in parts:   # the same note saved twice is said once
+                parts.append(n)
     out = {"location": {**loc, "url": url}, "status": result.get("status", "unknown"),
            "reviews_url": result.get("reviews_url"), "reviews": _drop_chat_units(result.get("reviews", [])),
-           "review_total": (result.get("diagnostics") or {}).get("review_total"),
-           "notes": "; ".join(x for x in (result.get("notes", ""), notes) if x)}
+           "review_total": total, "notes": "; ".join(parts)}
     rp = result.get("recommend_pct")
     if rp is None:
         rp = (result.get("diagnostics") or {}).get("recommend_pct")   # "80% препоръка" on the reviews tab
+    if rp is None:
+        rp = before.get("recommend_pct")
     if rp is not None:
         out["recommend_pct"] = rp
     ads = (result.get("diagnostics") or {}).get("ads")
+    if ads is None:
+        ads = result.get("ads", before.get("ads"))
     if ads is not None:
         out["ads"] = ads
     _write(f"{folder}/{fb_slug(url)}.json", out)
